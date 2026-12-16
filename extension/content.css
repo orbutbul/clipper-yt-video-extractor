@@ -1,0 +1,41 @@
+.clipper-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 45;
+}
+
+.clipper-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(239, 215, 168, 0.72);
+}
+
+.clipper-mark {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff8ea;
+  box-shadow: 0 0 0 1px rgba(36, 28, 16, 0.55);
+}
+
+.clipper-mark.in {
+  background: #efd7a8;
+}
+
+.clipper-toast {
+  position: absolute;
+  left: 12px;
+  bottom: 52px;
+  z-index: 70;
+  max-width: calc(100% - 24px);
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(22, 19, 15, 0.92);
+  color: #f6f1e7;
+  font: 13px/1.3 "Segoe UI", sans-serif;
+  pointer-events: none;
+}
