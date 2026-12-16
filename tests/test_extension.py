@@ -66,6 +66,6 @@ def test_apply_padding_js():
     assert eval_js("applyPadding(10, 20, 2, 3)") == {"start": 8, "end": 23}
 
 
-def test_settings_quality_options_cover_new_formats():
-    assert eval_js("Object.keys(CLIPPER_QUALITY).sort()") == ["mov", "mp3", "mp4", "wav"]
-    assert eval_js("defaultQuality('wav')") == "44100"
+def test_settings_quality_options_are_native_mp4():
+    assert eval_js("Object.keys(CLIPPER_QUALITY)") == ["mp4"]
+    assert eval_js("defaultQuality('mp4')") == "1080"

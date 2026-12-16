@@ -23,7 +23,7 @@ def test_clean_entry_blank_times_are_whole_video(tmp_path):
 
 
 def test_clean_entry_rejects_unknown_format(tmp_path):
-    with pytest.raises(ValueError, match="mp4, mov, mp3, or wav"):
+    with pytest.raises(ValueError, match="must be mp4"):
         server.clean_entry(
             {
                 "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
@@ -35,27 +35,18 @@ def test_clean_entry_rejects_unknown_format(tmp_path):
         )
 
 
-def test_clean_entry_accepts_mov_and_wav(tmp_path):
-    mov = server.clean_entry(
-        {
-            "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
-            "format": "mov",
-            "quality": "720",
-            "folder": str(tmp_path),
-        },
-        0,
-    )
-    wav = server.clean_entry(
-        {
-            "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
-            "format": "wav",
-            "quality": "48000",
-            "folder": str(tmp_path),
-        },
-        0,
-    )
-    assert mov[0]["format"] == "mov"
-    assert wav[0]["format"] == "wav"
+def test_clean_entry_rejects_converted_formats(tmp_path):
+    for kind in ("mov", "mp3", "wav"):
+        with pytest.raises(ValueError, match="must be mp4"):
+            server.clean_entry(
+                {
+                    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                    "format": kind,
+                    "quality": "480",
+                    "folder": str(tmp_path),
+                },
+                0,
+            )
 
 
 def test_clean_entry_rejects_unknown_quality(tmp_path):
@@ -140,6 +131,22 @@ def test_clamp_span_caps_end():
     assert end == 19.0
 
 
+def test_download_range_covers_marked_span():
+    args = server.download_range([{"start": 10.0, "end": 20.0}])
+    assert args[0] == "--download-sections"
+    assert args[1] == "*8.000-22.000"
+
+
+def test_download_range_whole_video_when_unmarked():
+    assert server.download_range([{"start": None, "end": None}]) == []
+
+
+def test_section_origin_full_file_keeps_original_times():
+    window = (8.0, 22.0)
+    assert server.section_origin(window, 600.0) == 0.0
+    assert server.section_origin(window, 14.0) == 8.0
+
+
 def test_log_has_403():
     assert server.log_has_403({"log": ["ERROR: unable to download video data: HTTP Error 403: Forbidden"]})
     assert not server.log_has_403({"log": ["[download] 100%"]})
@@ -169,6 +176,11 @@ def test_clean_entry_applies_padding(tmp_path):
     assert clips[0]["mark_end"] == 15
     assert clips[0]["start"] == 9
     assert clips[0]["end"] == 17
+
+
+def test_listed_processes_returns_list():
+    rows = server.listed_processes()
+    assert isinstance(rows, list)
 
 
 def test_download_drop_marks_error(monkeypatch, tmp_path):

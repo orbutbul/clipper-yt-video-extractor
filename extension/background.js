@@ -1,6 +1,14 @@
 const ext = globalThis.browser ?? globalThis.chrome;
 const SERVER = "http://127.0.0.1:8765";
 
+function logToClipper(source, message, jobId) {
+  fetch(`${SERVER}/api/log`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source: source || "ext", message: String(message || ""), job_id: jobId || "" }),
+  }).catch(() => {});
+}
+
 function updateBadge(message, sender) {
   if (!sender.tab) return;
   let text = "";
@@ -30,29 +38,57 @@ function withTimeout(promise, ms, message) {
   ]);
 }
 
+let nativeQueue = Promise.resolve();
+
 async function nativeHost(action) {
-  const ms = action === "refresh" || action === "off" || action === "ensure" ? 40000 : 12000;
-  return withTimeout(
-    ext.runtime.sendNativeMessage("com.clipper.host", { action }),
-    ms,
-    "The Clipper helper didn't answer. Run scripts\\build-native-host.ps1 in this repo, then reload the add-on.",
-  );
+  const ms = 8000;
+  logToClipper("ext", `native ${action} begin`);
+  const run = () =>
+    withTimeout(
+      ext.runtime.sendNativeMessage("com.clipper.host", { action }),
+      ms,
+      "The Clipper helper didn't answer. Reload the add-on, then try On or Refresh again.",
+    );
+  let finish;
+  const turn = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const previous = nativeQueue;
+  nativeQueue = turn;
+  await previous.catch(() => {});
+  try {
+    const reply = await run();
+    logToClipper("ext", `native ${action} ok running=${reply?.running}`);
+    return reply;
+  } catch (error) {
+    const running = await serverUp();
+    logToClipper("ext", `native ${action} fail ${error.message} serverUp=${running}`);
+    if (action === "off" && !running) return { ok: true, running: false };
+    if ((action === "ensure" || action === "refresh") && running) return { ok: true, running: true };
+    throw error;
+  } finally {
+    finish();
+  }
+}
+
+async function waitForHealth(wantOn, ms) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if ((await serverUp()) === wantOn) return true;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return (await serverUp()) === wantOn;
 }
 
 async function ensureServer() {
   if (await serverUp()) return;
-  let reply;
   try {
-    reply = await nativeHost("ensure");
+    await nativeHost("ensure");
   } catch (error) {
+    if (await waitForHealth(true, 4000)) return;
     throw new Error(error.message || "Reload Clipper in about:debugging, allow it to start programs, then try again.");
   }
-  if (!reply?.ok) throw new Error(reply?.error || "Couldn't start Clipper.");
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    if (await serverUp()) return;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
+  if (await waitForHealth(true, 10000)) return;
   throw new Error("Clipper didn't start.");
 }
 
@@ -103,20 +139,17 @@ async function browseFolder(folder) {
   return { path: payload.path || "" };
 }
 
-let following = null;
-
-async function follow(id) {
-  if (following) return following;
-  following = pollJob(id).finally(() => {
-    following = null;
-  });
-  return following;
+async function ownedJob(id) {
+  const stored = await ext.storage.local.get("jobId");
+  return stored.jobId === id;
 }
 
 async function pollJob(id) {
   for (;;) {
+    if (!(await ownedJob(id))) return { ok: true, replaced: true };
     const jobResponse = await fetch(`${SERVER}/api/jobs/${id}`);
     const job = await jobResponse.json().catch(() => ({}));
+    if (!(await ownedJob(id))) return { ok: true, replaced: true };
     if (!jobResponse.ok) {
       const message = job.error || "That download is no longer here.";
       await ext.storage.local.set({ saveStatus: message, saveKind: "error", saveProgress: null, saveProgressText: "" });
@@ -151,8 +184,14 @@ async function pollJob(id) {
   }
 }
 
-async function saveClip(clip, attempt = 0) {
-  await ext.storage.local.set({ saveStatus: attempt ? "YouTube blocked that. Trying again…" : "Saving…", saveKind: "" });
+async function saveClip(clip) {
+  logToClipper("ext", `save click ${clip.start}-${clip.end} ${clip.quality} ${clip.name || clip.videoTitle || ""}`);
+  await ext.storage.local.set({
+    saveStatus: "Starting download…",
+    saveKind: "",
+    saveProgress: 0,
+    saveProgressText: "Starting download…",
+  });
   await ensureServer();
   const response = await fetch(`${SERVER}/api/jobs`, {
     method: "POST",
@@ -171,6 +210,10 @@ async function saveClip(clip, attempt = 0) {
     }),
   });
   const payload = await response.json();
+  if (response.status === 409 && /already running/i.test(payload.error || "")) {
+    const stored = await ext.storage.local.get("jobId");
+    if (stored.jobId) return pollJob(stored.jobId);
+  }
   if (!response.ok) throw new Error(payload.error || "The clip didn't start.");
   await ext.storage.local.set({
     folder: clip.folder,
@@ -186,20 +229,14 @@ async function saveClip(clip, attempt = 0) {
       folder: clip.folder,
     },
   });
-  const result = await follow(payload.id);
-  const failed = result?.error || "";
-  if (/403|Forbidden|refused the file/i.test(failed) && attempt < 1) {
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    return saveClip(clip, attempt + 1);
-  }
-  return result;
+  return pollJob(payload.id);
 }
 
 async function resume() {
   const stored = await ext.storage.local.get(["jobId", "saveKind"]);
   if (!stored.jobId || stored.saveKind === "ok" || stored.saveKind === "error") return { ok: true };
   if (!(await serverUp())) return { ok: false };
-  return follow(stored.jobId);
+  return pollJob(stored.jobId);
 }
 
 ext.runtime.onMessage.addListener((message, sender) => {
@@ -228,16 +265,40 @@ ext.runtime.onMessage.addListener((message, sender) => {
 
 async function serverControl(action) {
   if (action === "status") return { ok: true, running: await serverUp() };
-  let reply;
+  const mapped = action === "on" ? "ensure" : action;
   try {
-    reply = await nativeHost(action === "on" ? "ensure" : action);
+    await nativeHost(mapped);
   } catch (error) {
-    return { ok: false, error: error.message || "Reload Clipper in about:debugging, allow it to start programs, then try again." };
+    const running = await waitForHealth(mapped !== "off", 6000);
+    if ((mapped === "off" && !running) || (mapped !== "off" && running)) return { ok: true, running };
+    return { ok: false, running, error: error.message || "Couldn't change the server." };
   }
-  if (!reply?.ok) {
-    return { ok: false, running: !!reply?.running, error: reply?.error || "Couldn't change the server." };
+  const wantOn = mapped !== "off";
+  const running = await waitForHealth(wantOn, 8000);
+  if (wantOn !== running) {
+    return { ok: false, running, error: wantOn ? "Clipper didn't start." : "Clipper is still running." };
   }
-  return { ok: true, running: !!reply?.running };
+  return { ok: true, running };
+}
+
+async function stopServerIfFirefoxClosed() {
+  try {
+    const windows = await ext.windows.getAll();
+    if (windows.length) return;
+  } catch {
+    return;
+  }
+  try {
+    await fetch(`${SERVER}/api/shutdown`, { method: "GET", keepalive: true, signal: AbortSignal.timeout(500) });
+  } catch {
+    /* Firefox is going away */
+  }
+}
+
+if (ext.windows?.onRemoved) {
+  ext.windows.onRemoved.addListener(() => {
+    stopServerIfFirefoxClosed();
+  });
 }
 
 try {

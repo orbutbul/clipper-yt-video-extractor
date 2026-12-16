@@ -13,9 +13,12 @@ import threading
 import time
 import uuid
 import webbrowser
+from queue import Empty, Queue
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+
+import clipper_log
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -23,56 +26,47 @@ ROOT = Path(__file__).resolve().parent
 DOWNLOADS = Path.home() / "Downloads"
 PRESETS = {
     "mp4": DOWNLOADS / "Clips",
-    "mov": DOWNLOADS / "Clips",
-    "mp3": DOWNLOADS / "Music",
-    "wav": DOWNLOADS / "Music",
 }
-VIDEO_KINDS = frozenset({"mp4", "mov"})
-AUDIO_KINDS = frozenset({"mp3", "wav"})
-KNOWN_FORMATS = VIDEO_KINDS | AUDIO_KINDS
+KNOWN_FORMATS = frozenset({"mp4"})
 VIDEO_FORMATS = {
     "best": "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b",
     "1080": "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba[ext=m4a]/b",
     "720": "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba[ext=m4a]/b",
     "480": "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480]+ba[ext=m4a]/b",
 }
-AUDIO_BITRATES = {"320": "320k", "192": "192k", "128": "128k"}
-WAV_RATES = {"48000": "48000", "44100": "44100", "16000": "16000"}
 
 
 def default_quality(kind: str) -> str:
-    if kind == "mp3":
-        return "192"
-    if kind == "wav":
-        return "44100"
     return "1080"
 
 
 def quality_allowed(kind: str, quality: str) -> bool:
-    if kind in VIDEO_KINDS:
-        return quality in VIDEO_FORMATS
-    if kind == "mp3":
-        return quality in AUDIO_BITRATES
-    if kind == "wav":
-        return quality in WAV_RATES
-    return False
+    return kind == "mp4" and quality in VIDEO_FORMATS
 MAX_CLIPS = 40
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HIDDEN_BIN = ROOT / "hidden-bin"
 PID_FILE = ROOT / "host" / "server.pid"
-YT_DLP = [sys.executable, "-m", "yt_dlp"]
+YT_DLP = [sys.executable, "-u", "-m", "yt_dlp"]
 YT_DLP_FLAGS = [
     "--no-update",
     "--js-runtimes",
     "node",
     "--no-playlist",
     "--retries",
-    "10",
-    "--fragment-retries",
-    "10",
-    "--extractor-retries",
     "3",
+    "--fragment-retries",
+    "3",
+    "--extractor-retries",
+    "2",
+    "--socket-timeout",
+    "20",
+    "--concurrent-fragments",
+    "4",
+    "--sleep-requests",
+    "0",
     "--newline",
+    "--downloader-args",
+    "ffmpeg:-nostdin -stats",
 ]
 
 
@@ -82,6 +76,36 @@ def yt_dlp_command(*extra: str) -> list[str]:
     if browser:
         args[len(YT_DLP) : len(YT_DLP)] = ["--cookies-from-browser", browser]
     return args
+
+
+def download_window(clips: list[dict]) -> tuple[float, float | None] | None:
+    starts = [float(clip["start"]) for clip in clips if clip.get("start") is not None]
+    ends = [float(clip["end"]) for clip in clips if clip.get("end") is not None]
+    if not starts and not ends:
+        return None
+    begin = max(0.0, (min(starts) if starts else 0.0) - 2.0)
+    finish = (max(ends) + 2.0) if ends else None
+    if finish is not None and finish <= begin:
+        finish = begin + 1.0
+    return begin, finish
+
+
+def download_range(clips: list[dict]) -> list[str]:
+    window = download_window(clips)
+    if window is None:
+        return []
+    begin, finish = window
+    span = f"*{begin:.3f}-inf" if finish is None else f"*{begin:.3f}-{finish:.3f}"
+    return ["--download-sections", span]
+
+
+def section_origin(window: tuple[float, float | None] | None, file_len: float | None) -> float:
+    if window is None or file_len is None:
+        return 0.0
+    begin, finish = window
+    if finish is not None and file_len > (finish - begin) + 5:
+        return 0.0
+    return begin
 
 
 def log_has_403(job: dict) -> bool:
@@ -97,8 +121,11 @@ def clear_ytdlp_cache() -> None:
 
 lock = threading.Lock()
 browse_lock = threading.Lock()
+download_gate = threading.Lock()
 jobs: dict[str, dict] = {}
 busy = False
+current_job_id: str | None = None
+active_process: subprocess.Popen | None = None
 produced: set[str] = set()
 
 
@@ -247,7 +274,7 @@ def clean_entry(raw: dict, index: int) -> list[dict]:
         raise ValueError(f"{label} needs a full link, starting with https://")
     kind = str(raw.get("format") or "mp4").lower()
     if kind not in KNOWN_FORMATS:
-        raise ValueError(f"{label} must be mp4, mov, mp3, or wav.")
+        raise ValueError(f"{label} must be mp4 (yt-dlp's merged video file).")
     quality = str(raw.get("quality") or default_quality(kind))
     if not quality_allowed(kind, quality):
         raise ValueError(f"{label} has a quality this page doesn't know.")
@@ -339,11 +366,16 @@ def remember(job: dict, text: str) -> None:
         if percent is not None:
             job["progress"] = percent
             job["progress_text"] = f"Downloading {percent:.0f}%"
-    try:
-        with (ROOT / "host" / "jobs.log").open("a", encoding="utf-8") as handle:
-            handle.write(text.rstrip() + "\n")
-    except OSError:
-        pass
+        else:
+            if job.get("progress") is None:
+                job["progress"] = 0
+            if not job.get("progress"):
+                lowered = text.lower()
+                if "[download] destination:" in lowered or "downloading item" in lowered:
+                    job["progress_text"] = "Downloading the clip"
+                elif "[youtube]" in lowered or "extracting" in lowered:
+                    job["progress_text"] = "Finding the video…"
+    clipper_log.write("yt-dlp", text, job.get("id") or "")
 
 
 def mark(job: dict, index: int, state: str, message: str, path: str = "") -> None:
@@ -355,9 +387,32 @@ def mark(job: dict, index: int, state: str, message: str, path: str = "") -> Non
             clip["path"] = path
 
 
+def real_node_dir() -> Path | None:
+    hidden = HIDDEN_BIN.resolve()
+    suffix = "node.exe" if os.name == "nt" else "node"
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if not folder:
+            continue
+        path = Path(folder)
+        try:
+            if path.resolve() == hidden:
+                continue
+        except OSError:
+            continue
+        if (path / suffix).is_file():
+            return path
+    return None
+
+
 def hidden_env() -> dict[str, str]:
     env = os.environ.copy()
-    env["PATH"] = str(HIDDEN_BIN) + os.pathsep + env.get("PATH", "")
+    parts = []
+    node_dir = real_node_dir()
+    if node_dir:
+        parts.append(str(node_dir))
+    parts.append(str(HIDDEN_BIN))
+    env["PATH"] = os.pathsep.join(parts) + os.pathsep + env.get("PATH", "")
+    env["PYTHONUNBUFFERED"] = "1"
     return env
 
 
@@ -375,7 +430,153 @@ def hidden_kwargs() -> dict:
     }
 
 
-def run_command(args: list[str], job: dict) -> int:
+def listed_processes() -> list[dict]:
+    if os.name != "nt":
+        return []
+    script = (
+        "Get-CimInstance Win32_Process | "
+        "Where-Object { $_.Name -match '^(ffmpeg|python|pythonw)\\.exe$' } | "
+        "Select-Object ProcessId, Name, CommandLine | ConvertTo-Json -Compress"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=6,
+            creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    raw = (result.stdout or "").strip()
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    rows = []
+    for item in data:
+        try:
+            rows.append(
+                {
+                    "pid": int(item.get("ProcessId") or 0),
+                    "name": str(item.get("Name") or ""),
+                    "cmd": str(item.get("CommandLine") or ""),
+                }
+            )
+        except (TypeError, ValueError):
+            continue
+    return rows
+
+
+def kill_stray_downloads() -> None:
+    marker = str(ROOT).lower()
+    keep = {os.getpid()}
+    with lock:
+        if active_process is not None and active_process.pid:
+            keep.add(active_process.pid)
+    for proc in listed_processes():
+        pid = proc["pid"]
+        cmd = proc["cmd"]
+        low = cmd.lower()
+        if pid in keep or pid <= 0 or not cmd:
+            continue
+        if "server.py" in low and marker in low:
+            continue
+        if marker in low and ("yt_dlp" in low or "yt-dlp" in low or "ffmpeg" in low or "\\_work\\" in low):
+            clipper_log.write("queue", f"kill stray pid={pid} {proc['name']} {cmd[:180]}")
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                creationflags=NO_WINDOW,
+            )
+        elif "yt_dlp" in low and "download\\clipper" in low.replace("/", "\\"):
+            clipper_log.write("queue", f"other clipper still downloading pid={pid}")
+
+
+def kill_process(process: subprocess.Popen | None) -> None:
+    if process is None or process.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                capture_output=True,
+                creationflags=NO_WINDOW,
+            )
+        else:
+            process.kill()
+    except OSError:
+        pass
+    try:
+        process.wait(timeout=5)
+    except Exception:
+        pass
+
+
+def job_is_current(job: dict) -> bool:
+    with lock:
+        if job["status"] != "running":
+            return False
+        return current_job_id in (None, job["id"])
+
+
+def abandon_job(job: dict, reason: str) -> None:
+    with lock:
+        if job["status"] == "running":
+            job["status"] = "error"
+            job["error"] = reason
+            job["progress_text"] = reason
+            for clip in job["clips"]:
+                if clip["state"] in {"queued", "downloading", "saving"}:
+                    clip["state"] = "error"
+                    clip["message"] = reason
+
+
+def stop_active_process() -> None:
+    global active_process
+    with lock:
+        process = active_process
+        active_process = None
+    kill_process(process)
+
+
+def terminate_server() -> None:
+    global busy, current_job_id
+    clipper_log.write("server", "terminate requested")
+    stop_active_process()
+    with lock:
+        busy = False
+        current_job_id = None
+        for job in jobs.values():
+            if job["status"] == "running":
+                job["status"] = "error"
+                job["error"] = "Server stopped."
+                job["progress_text"] = "Server stopped."
+                for clip in job["clips"]:
+                    if clip["state"] in {"queued", "downloading", "saving"}:
+                        clip["state"] = "error"
+                        clip["message"] = "Server stopped."
+    def die() -> None:
+        time.sleep(0.05)
+        os._exit(0)
+
+    threading.Thread(target=die, daemon=True).start()
+
+
+def run_command(args: list[str], job: dict, idle_limit: float = 90.0) -> int:
+    global active_process
+    started = time.perf_counter()
+    job_id = job.get("id") or ""
+    shown = " ".join(str(part) for part in args)
+    if len(shown) > 500:
+        shown = shown[:500] + "…"
+    clipper_log.write("cmd", f"start {shown}", job_id)
     process = subprocess.Popen(
         args,
         stdout=subprocess.PIPE,
@@ -383,14 +584,54 @@ def run_command(args: list[str], job: dict) -> int:
         text=True,
         encoding="utf-8",
         errors="replace",
+        bufsize=1,
         **hidden_kwargs(),
     )
+    with lock:
+        active_process = process
     assert process.stdout is not None
-    for line in process.stdout:
-        cleaned = line.strip()
-        if cleaned:
-            remember(job, cleaned)
-    return process.wait()
+    lines: Queue[str | None] = Queue()
+
+    def read_stdout() -> None:
+        try:
+            for line in process.stdout:
+                lines.put(line)
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=read_stdout, daemon=True).start()
+    last_output = time.monotonic()
+    try:
+        while True:
+            try:
+                line = lines.get(timeout=1)
+            except Empty:
+                if not job_is_current(job):
+                    clipper_log.write("queue", "stop: job replaced", job_id)
+                    kill_process(process)
+                    return 1
+                if time.monotonic() - last_output > idle_limit:
+                    clipper_log.write("queue", f"stop: no output for {idle_limit:.0f}s", job_id)
+                    kill_process(process)
+                    return 1
+                continue
+            if line is None:
+                break
+            last_output = time.monotonic()
+            cleaned = line.strip()
+            if cleaned:
+                remember(job, cleaned)
+        code = process.wait()
+        clipper_log.write(
+            "cmd",
+            f"exit {code} after {time.perf_counter() - started:.2f}s pid={process.pid}",
+            job_id,
+        )
+        return code
+    finally:
+        with lock:
+            if active_process is process:
+                active_process = None
 
 
 titles: dict[str, str] = {}
@@ -416,39 +657,44 @@ def video_title(url: str) -> str:
     return titles[url]
 
 
-def download_source(url: str, kind: str, quality: str, work: Path, job: dict) -> Path:
+def download_source(url: str, kind: str, quality: str, work: Path, job: dict, clips: list[dict] | None = None) -> Path:
     target = work / ("source.%(ext)s")
-    format_args = (
-        ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
-        if kind in VIDEO_KINDS
-        else ["-f", "ba[ext=m4a]/ba"]
+    format_args = ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
+    range_args = download_range(clips or [])
+    clipper_log.write(
+        "download",
+        f"url={url} quality={quality} range={' '.join(range_args) or 'full'}",
+        job.get("id") or "",
     )
     attempts = [
-        format_args,
-        format_args + ["--extractor-args", "youtube:player_client=tv,android_vr,web"],
-        ["-f", "b/ba/b*", "--merge-output-format", "mp4"] if kind in VIDEO_KINDS else ["-f", "ba/b"],
+        format_args + range_args,
+        format_args + range_args + ["--extractor-args", "youtube:player_client=tv,android_vr,web"],
     ]
     last_detail = ""
-    for index, extra in enumerate(attempts):
-        if index:
-            remember(job, "YouTube blocked that stream. Trying another way…")
-            time.sleep(1.5)
-            clear_ytdlp_cache()
-            for leftover in work.iterdir():
-                if leftover.is_file():
-                    leftover.unlink(missing_ok=True)
-        args = yt_dlp_command(*extra, "-o", str(target), url)
-        code = run_command(args, job)
-        if code == 0:
-            break
-        last_detail = next(
-            (line for line in reversed(job.get("log") or []) if line and not line.startswith("[download]")),
-            "",
-        )
-        if not log_has_403(job):
-            break
-    else:
-        code = 1
+    with download_gate:
+        kill_stray_downloads()
+        for index, extra in enumerate(attempts):
+            clipper_log.write("download", f"attempt {index + 1}/{len(attempts)}", job.get("id") or "")
+            if index:
+                remember(job, "YouTube blocked that stream. Trying another way…")
+                time.sleep(1.5)
+                clear_ytdlp_cache()
+                kill_stray_downloads()
+                for leftover in work.iterdir():
+                    if leftover.is_file():
+                        leftover.unlink(missing_ok=True)
+            args = yt_dlp_command(*extra, "-o", str(target), url)
+            code = run_command(args, job)
+            if code == 0:
+                break
+            last_detail = next(
+                (line for line in reversed(job.get("log") or []) if line and not line.startswith("[download]")),
+                "",
+            )
+            if not log_has_403(job):
+                break
+        else:
+            code = 1
     if code != 0:
         if log_has_403(job):
             raise RuntimeError(
@@ -456,10 +702,7 @@ def download_source(url: str, kind: str, quality: str, work: Path, job: dict) ->
             )
         raise RuntimeError(last_detail or "yt-dlp stopped before the download finished.")
     files = [path for path in work.iterdir() if path.is_file() and not path.name.endswith(".part")]
-    if kind in VIDEO_KINDS:
-        chosen = [path for path in files if path.suffix.lower() == ".mp4"]
-    else:
-        chosen = [path for path in files if path.suffix.lower() in {".m4a", ".webm", ".opus", ".mp3"}]
+    chosen = [path for path in files if path.suffix.lower() == ".mp4"]
     pool = chosen or files
     if not pool:
         raise RuntimeError("yt-dlp finished without creating a file.")
@@ -485,6 +728,11 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
     start = clip["start"]
     end = clip["end"]
     whole = start is None and end is None
+    clipper_log.write(
+        "ffmpeg",
+        f"cut start={start} end={end} source={source.name} dest={destination.name}",
+        job.get("id") or "",
+    )
     if ext == "mp4" and whole:
         shutil.copy2(source, destination)
         return destination
@@ -502,29 +750,22 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
     if end is not None:
         span = end - (start or 0)
         args += ["-t", f"{span:.3f}"]
-    if ext in VIDEO_KINDS:
-        args += [
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-        ]
-        if ext == "mp4":
-            args += ["-movflags", "+faststart"]
-        else:
-            args += ["-f", "mov"]
-    elif ext == "wav":
-        args += ["-vn", "-c:a", "pcm_s16le", "-ar", WAV_RATES[clip["quality"]]]
-    else:
-        args += ["-vn", "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATES[clip["quality"]]]
+    args += [
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+    ]
     args.append(str(destination))
     code = run_command(args, job)
     if code != 0 or not destination.exists():
@@ -568,7 +809,10 @@ def duration_of(path: Path) -> str:
 
 
 def run_job(job: dict) -> None:
-    global busy
+    global busy, current_job_id
+    started = time.perf_counter()
+    job_id = job["id"]
+    clipper_log.write("job", f"begin clips={len(job['clips'])}", job_id)
     work = ROOT / "_work" / job["id"]
     work.mkdir(parents=True, exist_ok=True)
     grouped: dict[tuple[str, str, str], list[int]] = {}
@@ -576,32 +820,49 @@ def run_job(job: dict) -> None:
         for index, clip in enumerate(job["clips"]):
             grouped.setdefault((clip["url"], clip["format"], clip["quality"]), []).append(index)
         for (url, kind, quality), indexes in grouped.items():
+            if not job_is_current(job):
+                return
             for index in indexes:
                 mark(job, index, "downloading", "Downloading the video")
             source_dir = work / uuid.uuid4().hex
             source_dir.mkdir()
             try:
+                with lock:
+                    job["progress"] = 0
+                    job["progress_text"] = "Starting download…"
                 remember(job, f"Downloading {url}")
-                source = download_source(url, kind, quality, source_dir, job)
+                group = [job["clips"][index] for index in indexes]
+                window = download_window(group)
+                source = download_source(url, kind, quality, source_dir, job, group)
             except Exception as error:
                 message = str(error)
                 for index in indexes:
                     mark(job, index, "error", message)
                 continue
             length = probe_seconds(source)
+            origin = section_origin(window, length)
+            span_limit = (origin + length) if length is not None else None
+            size = source.stat().st_size if source.exists() else 0
+            clipper_log.write(
+                "download",
+                f"got {source.name} bytes={size} duration={length} origin={origin} window={window}",
+                job["id"],
+            )
             for index in indexes:
                 clip = job["clips"][index]
                 mark(job, index, "saving", "Saving the clip")
                 try:
-                    if length is None:
+                    if length is None or span_limit is None:
                         raise ValueError("Couldn't read how long that video is.")
                     check_span(
                         clip.get("mark_start", clip["start"]),
                         clip.get("mark_end", clip["end"]),
-                        length,
+                        span_limit,
                         clip["name"] or "This clip",
                     )
-                    clip["start"], clip["end"] = clamp_span(clip["start"], clip["end"], length)
+                    shifted_start = None if clip["start"] is None else clip["start"] - origin
+                    shifted_end = None if clip["end"] is None else clip["end"] - origin
+                    clip["start"], clip["end"] = clamp_span(shifted_start, shifted_end, length)
                     with lock:
                         job["progress"] = 100
                         job["progress_text"] = "Saving the clip"
@@ -617,6 +878,8 @@ def run_job(job: dict) -> None:
                     mark(job, index, "error", str(error))
                     remember(job, f"Failed: {error}")
         with lock:
+            if current_job_id != job["id"]:
+                return
             states = {clip["state"] for clip in job["clips"]}
             if states <= {"done"}:
                 job["status"] = "done"
@@ -627,13 +890,22 @@ def run_job(job: dict) -> None:
                 job["error"] = "None of the clips were saved."
     except Exception as error:
         with lock:
+            if current_job_id != job["id"]:
+                return
             job["status"] = "error"
             job["error"] = str(error)
         remember(job, str(error))
     finally:
+        clipper_log.write(
+            "job",
+            f"end status={job.get('status')} error={job.get('error') or ''} after {time.perf_counter() - started:.2f}s",
+            job_id,
+        )
         shutil.rmtree(work, ignore_errors=True)
         with lock:
-            busy = False
+            if current_job_id == job["id"]:
+                busy = False
+                current_job_id = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -685,6 +957,11 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(page)
             return
+        if path == "/api/shutdown":
+            clipper_log.write("http", "GET /api/shutdown")
+            self.send_json(200, {"ok": True})
+            terminate_server()
+            return
         if path == "/api/health":
             self.send_json(200, tool_status() | {"presets": {key: str(value) for key, value in PRESETS.items()}})
             return
@@ -706,12 +983,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": f"Clipper has no page at {path}."})
 
     def do_POST(self) -> None:
-        global busy
+        global busy, current_job_id
         path = urlparse(self.path).path
         try:
             data = self.read_json()
         except (json.JSONDecodeError, ValueError) as error:
             self.send_json(400, {"error": str(error)})
+            return
+        if path == "/api/log":
+            clipper_log.write(str(data.get("source") or "ext"), str(data.get("message") or ""), str(data.get("job_id") or ""))
+            self.send_json(200, {"ok": True})
+            return
+        if path == "/api/shutdown":
+            clipper_log.write("http", "POST /api/shutdown")
+            self.send_json(200, {"ok": True})
+            terminate_server()
             return
         if path == "/api/jobs":
             raw_clips = data.get("clips")
@@ -746,20 +1032,35 @@ class Handler(BaseHTTPRequestHandler):
                             },
                         )
                         return
+            job_id = uuid.uuid4().hex[:12]
+            job = {
+                "id": job_id,
+                "status": "running",
+                "error": "",
+                "clips": clips,
+                "log": [],
+                "progress": 0,
+                "progress_text": "Starting download…",
+            }
+            previous = None
             with lock:
-                if busy:
-                    self.send_json(409, {"error": "A download is already running."})
-                    return
+                if busy and current_job_id and current_job_id in jobs:
+                    previous = jobs[current_job_id]
                 busy = True
-                job_id = uuid.uuid4().hex[:12]
-                job = {
-                    "id": job_id,
-                    "status": "running",
-                    "error": "",
-                    "clips": clips,
-                    "log": [],
-                }
+                current_job_id = job_id
                 jobs[job_id] = job
+            if previous is not None and previous is not job:
+                abandon_job(previous, "Stopped so the new clip could start.")
+                stop_active_process()
+            clipper_log.write(
+                "http",
+                "POST /api/jobs "
+                + "; ".join(
+                    f"{clip.get('start')}-{clip.get('end')} {clip.get('quality')} {clip.get('name') or '(title)'}"
+                    for clip in clips
+                ),
+                job_id,
+            )
             threading.Thread(target=run_job, args=(job,), daemon=True).start()
             self.send_json(200, {"id": job_id})
             return
@@ -769,7 +1070,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(data.get("name") or "").strip()
                 kind = str(data.get("format") or "mp4").lower()
                 if kind not in KNOWN_FORMATS:
-                    raise ValueError("Format must be mp4, mov, mp3, or wav.")
+                    raise ValueError("Format must be mp4.")
                 if not name:
                     self.send_json(200, {"exists": False, "path": ""})
                     return
@@ -852,6 +1153,8 @@ def main() -> None:
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
     except OSError:
         pass
+    kill_stray_downloads()
+    clipper_log.write("server", f"listening {url} pid={os.getpid()} standby={standby}")
     atexit.register(lambda: PID_FILE.unlink(missing_ok=True))
     try:
         server.serve_forever()

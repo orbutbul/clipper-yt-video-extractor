@@ -12,6 +12,7 @@ host/*.exe
 hidden-bin/
 host/server.log
 host/jobs.log
+host/clipper.log
 host/firefox-startup.log
 host/last_folder.txt
 host/server.pid

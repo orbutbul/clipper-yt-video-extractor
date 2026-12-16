@@ -11,6 +11,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import clipper_log  # noqa: E402
 HEALTH = "http://127.0.0.1:8765/api/health"
 PID_FILE = Path(__file__).resolve().parent / "server.pid"
 
@@ -68,15 +70,6 @@ def start_server() -> None:
         raise last_error
 
 
-def wait_until(check, seconds: float) -> bool:
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        if check():
-            return True
-        time.sleep(0.2)
-    return check()
-
-
 def listening_pids() -> list[int]:
     pids: list[int] = []
     try:
@@ -85,17 +78,18 @@ def listening_pids() -> list[int]:
             pids.append(int(text))
     except OSError:
         pass
-    if pids:
+    try:
+        result = subprocess.run(
+            ["netstat", "-ano", "-p", "tcp"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
         return pids
-    result = subprocess.run(
-        ["netstat", "-ano", "-p", "tcp"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=3,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
     for line in result.stdout.splitlines():
         if ":8765" not in line or "LISTENING" not in line.upper():
             continue
@@ -107,17 +101,28 @@ def listening_pids() -> list[int]:
     return pids
 
 
+def ask_server_to_stop() -> None:
+    try:
+        urllib.request.urlopen("http://127.0.0.1:8765/api/shutdown", timeout=0.4)
+    except Exception:
+        pass
+
+
 def stop_server() -> None:
+    ask_server_to_stop()
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     for pid in listening_pids():
         if pid <= 0:
             continue
-        subprocess.run(
-            ["taskkill", "/PID", str(pid), "/F"],
-            capture_output=True,
-            timeout=8,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    wait_until(lambda: not healthy(), 3)
+        try:
+            subprocess.Popen(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+        except OSError:
+            pass
     try:
         PID_FILE.unlink(missing_ok=True)
     except TypeError:
@@ -131,28 +136,30 @@ def main() -> None:
         send_message({"ok": False, "error": "Clipper didn't receive a start request."})
         return
     action = str(message.get("action") or "ensure")
+    clipper_log.write("host", f"native action={action}")
     try:
         if action == "status":
             send_message({"ok": True, "running": healthy()})
             return
         if action == "off":
             stop_server()
-            send_message({"ok": True, "running": healthy()})
+            clipper_log.write("host", "stopped")
+            send_message({"ok": True, "running": False})
             return
         if action == "refresh":
             stop_server()
-            if not healthy():
-                start_server()
-            running = wait_until(healthy, 6)
-            send_message({"ok": running, "running": running, "error": "" if running else "Clipper didn't start."})
+            clipper_log.write("host", "stopped for refresh")
+            time.sleep(0.4)
+            start_server()
+            clipper_log.write("host", "started after refresh")
+            send_message({"ok": True, "running": healthy()})
             return
         if not healthy():
             start_server()
-            if not wait_until(healthy, 6):
-                send_message({"ok": False, "running": False, "error": "Clipper didn't start. Double-click Open Clipper.bat once."})
-                return
+            clipper_log.write("host", "started ensure")
         send_message({"ok": True, "running": True})
     except (OSError, subprocess.TimeoutExpired) as error:
+        clipper_log.write("host", f"error {error}")
         send_message({"ok": False, "running": healthy(), "error": str(error)})
 
 

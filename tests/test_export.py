@@ -99,22 +99,6 @@ def source(tmp_path):
     return make_source(tmp_path / "source.mp4")
 
 
-def test_mp3_128_bitrate(tmp_path, source):
-    saved = export(tmp_path, source, "mp3", "128")
-    info = probe(saved)
-    bitrate = int(info["format"]["bit_rate"])
-    assert saved.suffix == ".mp3"
-    assert abs(bitrate - 128000) <= 16000
-
-
-def test_mp3_320_bitrate(tmp_path, source):
-    saved = export(tmp_path, source, "mp3", "320")
-    info = probe(saved)
-    bitrate = int(info["format"]["bit_rate"])
-    assert abs(bitrate - 320000) <= 40000
-    assert bitrate > 200000
-
-
 def test_mp4_keeps_source_height(tmp_path, source):
     saved = export(tmp_path, source, "mp4", "480")
     info = probe(saved)
@@ -122,25 +106,6 @@ def test_mp4_keeps_source_height(tmp_path, source):
     assert heights == [240]
     codecs = {stream.get("codec_name") for stream in info["streams"]}
     assert "h264" in codecs
-
-
-def test_mov_container(tmp_path, source):
-    saved = export(tmp_path, source, "mov", "720")
-    assert saved.suffix == ".mov"
-    info = probe(saved)
-    codecs = {stream.get("codec_name") for stream in info["streams"]}
-    assert "h264" in codecs
-    kinds = {stream.get("codec_type") for stream in info["streams"]}
-    assert "video" in kinds and "audio" in kinds
-
-
-def test_wav_sample_rate(tmp_path, source):
-    saved = export(tmp_path, source, "wav", "48000")
-    info = probe(saved)
-    rates = [int(stream["sample_rate"]) for stream in info["streams"] if stream.get("sample_rate")]
-    assert 48000 in rates
-    codecs = {stream.get("codec_name") for stream in info["streams"]}
-    assert "pcm_s16le" in codecs
 
 
 def test_duplicate_names_halt(tmp_path, source):

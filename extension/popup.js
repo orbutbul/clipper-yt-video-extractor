@@ -44,11 +44,12 @@ function paintDefaults() {
 
 function paintProgress(percent, text) {
   const show = percent != null && Number.isFinite(Number(percent));
-  progressBox.hidden = !show && !text;
-  if (!show && !text) return;
+  const label = text || (show ? `${Math.round(Number(percent))}%` : "");
+  progressBox.hidden = !show && !label;
+  if (progressBox.hidden) return;
   const value = show ? Math.max(0, Math.min(100, Number(percent))) : 0;
   progressBar.style.width = `${value}%`;
-  progressLabel.textContent = text || (show ? `${Math.round(value)}%` : "");
+  progressLabel.textContent = label;
 }
 
 function render(state) {
@@ -165,11 +166,11 @@ function applyStored(stored) {
 ext.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes.clipName && document.activeElement !== nameEl) nameEl.value = changes.clipName.newValue || "";
-  if (changes.saveStatus) setStatus(changes.saveStatus.newValue || "", changes.saveKind?.newValue || "");
-  if (changes.saveProgress || changes.saveProgressText) {
-    const percent = changes.saveProgress ? changes.saveProgress.newValue : null;
-    const text = changes.saveProgressText ? changes.saveProgressText.newValue : "";
-    paintProgress(percent, text);
+  if (changes.saveStatus || changes.saveKind || changes.saveProgress || changes.saveProgressText) {
+    ext.storage.local.get(["saveStatus", "saveKind", "saveProgress", "saveProgressText"]).then((stored) => {
+      setStatus(stored.saveStatus || "", stored.saveKind || "");
+      paintProgress(stored.saveProgress, stored.saveProgressText);
+    });
   }
   if (changes.recentSaves) paintRecent(changes.recentSaves.newValue);
   if (changes.format || changes.quality || changes.folder || changes.customFolder || changes.padBefore || changes.padAfter || changes.nameConflict) {
@@ -245,6 +246,7 @@ saveButton.addEventListener("click", async () => {
   saveButton.disabled = true;
   setStatus("Saving…", "");
   paintProgress(0, "Starting…");
+  logToClipper("popup", `save ${formatTime(current.inTime)}-${formatTime(current.outTime)} ${saveDefaults.quality}`);
   try {
     const name = await resolveClipName(nameEl.value.trim());
     const padded = applyPadding(current.inTime, current.outTime, saveDefaults.padBefore, saveDefaults.padAfter);
@@ -303,6 +305,7 @@ async function restoreSettings() {
     paintServerDot(serverDot, false);
   }
   const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "saveStatus", "saveKind", "jobId", "recentSaves", "clipName", "padBefore", "padAfter", "nameConflict", "saveProgress", "saveProgressText"]);
+  if (stored.format && stored.format !== "mp4") stored.format = "mp4";
   applyStored(stored);
   nameEl.value = stored.clipName || "";
   paintRecent(stored.recentSaves);
@@ -313,5 +316,22 @@ async function restoreSettings() {
   }
 }
 
+async function watchRunningJob() {
+  const stored = await ext.storage.local.get(["jobId", "saveKind"]);
+  if (!stored.jobId || stored.saveKind === "ok" || stored.saveKind === "error") return;
+  try {
+    const response = await fetch(`${CLIPPER_SERVER}/api/jobs/${stored.jobId}`, { signal: AbortSignal.timeout(800) });
+    if (!response.ok) return;
+    const job = await response.json();
+    if (job.status !== "running") return;
+    const text = job.progress_text || job.clips?.[0]?.message || "Downloading…";
+    paintProgress(job.progress ?? 0, text);
+    setStatus(text, "");
+  } catch {
+    /* server may be restarting */
+  }
+}
+
 restoreSettings().then(loadState);
 setInterval(refreshServerDot, 2000);
+setInterval(watchRunningJob, 400);

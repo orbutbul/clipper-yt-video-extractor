@@ -43,9 +43,16 @@ def test_health(api):
     assert "yt_dlp" in body
     assert "ffmpeg" in body
     assert body["presets"]["mp4"].endswith("Clips")
-    assert body["presets"]["mov"].endswith("Clips")
-    assert body["presets"]["mp3"].endswith("Music")
-    assert body["presets"]["wav"].endswith("Music")
+    assert list(body["presets"]) == ["mp4"]
+
+
+def test_shutdown_stops_server_process(api, monkeypatch):
+    called = {}
+    monkeypatch.setattr(server, "terminate_server", lambda: called.setdefault("hit", True))
+    status, body = post(f"{api}/api/shutdown", {})
+    assert status == 200
+    assert body["ok"] is True
+    assert called.get("hit") is True
 
 
 def test_jobs_reject_empty_list(api):
@@ -72,10 +79,19 @@ def test_jobs_reject_reversed_in_and_out(api, monkeypatch, tmp_path):
     assert "before it starts" in body["error"]
 
 
-def test_jobs_reject_when_busy(api, monkeypatch, tmp_path):
+def test_jobs_replace_stuck_busy(api, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True})
+    monkeypatch.setattr(server, "run_job", lambda _job: None)
     with server.lock:
         server.busy = True
+        server.current_job_id = "oldjob"
+        server.jobs["oldjob"] = {
+            "id": "oldjob",
+            "status": "running",
+            "error": "",
+            "clips": [{"state": "downloading", "message": "Downloading the video", "name": "old", "path": ""}],
+            "log": [],
+        }
     status, body = post(
         f"{api}/api/jobs",
         {
@@ -87,8 +103,10 @@ def test_jobs_reject_when_busy(api, monkeypatch, tmp_path):
             }]
         },
     )
-    assert status == 409
-    assert "already running" in body["error"]
+    assert status == 200
+    assert body["id"]
+    assert server.jobs["oldjob"]["status"] == "error"
+    assert "new clip" in server.jobs["oldjob"]["error"]
 
 
 def test_jobs_reject_missing_ffmpeg(api, monkeypatch, tmp_path):

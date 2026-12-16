@@ -56,11 +56,19 @@ function paintFolders(folders) {
   }
 }
 
-function paintServer(running) {
-  serverLabel.textContent = running ? "Server on" : "Server off";
-  serverOn.classList.toggle("active", running);
-  serverOff.classList.toggle("active", !running);
-  paintServerDot(serverDot, running);
+let serverAction = "";
+
+function paintServer(running, phase) {
+  const on = !!running;
+  serverOn.classList.toggle("active", serverAction === "on" || (serverAction === "" && on));
+  serverOff.classList.toggle("active", serverAction === "off" || (serverAction === "" && !on));
+  serverRefresh.classList.toggle("active", serverAction === "refresh");
+  if (phase) serverLabel.textContent = phase;
+  else if (serverAction === "on") serverLabel.textContent = "Starting server…";
+  else if (serverAction === "off") serverLabel.textContent = "Stopping server…";
+  else if (serverAction === "refresh") serverLabel.textContent = "Restarting server…";
+  else serverLabel.textContent = on ? "Server on" : "Server off";
+  paintServerDot(serverDot, on);
 }
 
 async function probeServer() {
@@ -72,28 +80,53 @@ async function probeServer() {
   }
 }
 
+async function waitForServer(wantOn, ms) {
+  const deadline = Date.now() + ms;
+  let up = await probeServer();
+  paintServer(up);
+  while (Date.now() < deadline) {
+    if (wantOn === up) return up;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    up = await probeServer();
+    paintServer(up);
+  }
+  return up;
+}
+
 async function controlServer(action) {
+  serverAction = action;
   serverOn.disabled = true;
   serverOff.disabled = true;
   serverRefresh.disabled = true;
-  if (action === "refresh") serverLabel.textContent = "Restarting server…";
-  if (action === "on") serverLabel.textContent = "Starting server…";
-  if (action === "off") serverLabel.textContent = "Stopping server…";
+  const phase = action === "refresh" ? "Restarting server…" : action === "on" ? "Starting server…" : "Stopping server…";
+  logToClipper("settings", `server ${action}`);
+  paintServer(action === "off" ? false : await probeServer(), phase);
+  setStatus(phase, "");
   try {
-    const result = await Promise.race([
-      ext.runtime.sendMessage({ type: "server", action }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("The helper didn't answer. Run scripts\\build-native-host.ps1, then reload Clipper.")), 45000)),
-    ]);
-    if (result?.error) setStatus(result.error, "error");
-    else setStatus(result?.running ? "Server on." : "Server off.", result?.running ? "ok" : "");
-    paintServer(await probeServer());
+    const result = await ext.runtime.sendMessage({ type: "server", action });
+    const up = await waitForServer(action !== "off", 8000);
+    serverAction = "";
+    paintServer(up);
+    if (result?.error && ((action === "off" && up) || (action !== "off" && !up))) {
+      setStatus(result.error, "error");
+    } else {
+      setStatus(up ? "Server on." : "Server off.", up ? "ok" : "");
+    }
   } catch (error) {
-    setStatus(error.message || "Couldn't change the server.", "error");
-    paintServer(await probeServer());
+    const up = await waitForServer(action !== "off", 3000);
+    serverAction = "";
+    paintServer(up);
+    if ((action === "off" && !up) || (action !== "off" && up)) {
+      setStatus(up ? "Server on." : "Server off.", up ? "ok" : "");
+    } else {
+      setStatus(error.message || "Couldn't change the server.", "error");
+    }
   } finally {
+    serverAction = "";
     serverOn.disabled = false;
     serverOff.disabled = false;
     serverRefresh.disabled = false;
+    paintServer(await probeServer());
   }
 }
 
@@ -158,7 +191,7 @@ async function restore() {
     serverDown = true;
   }
   const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "recentFolders", "padBefore", "padAfter", "nameConflict"]);
-  formatEl.value = stored.format || "mp4";
+  formatEl.value = "mp4";
   fillQualitySelect(qualityEl, formatEl.value, stored.quality || defaultQuality(formatEl.value));
   folderEl.value = stored.customFolder || stored.folder || CLIPPER_PRESETS[formatEl.value];
   padBeforeEl.value = String(Number(stored.padBefore) || 0);
@@ -171,5 +204,6 @@ async function restore() {
 
 restore();
 setInterval(async () => {
-  paintServerDot(serverDot, await probeClipperServer());
-}, 2000);
+  if (serverAction) return;
+  paintServer(await probeClipperServer());
+}, 1000);

@@ -135,14 +135,9 @@
   </main>
   <script>
     const QUALITY = {
-      mp4: [["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["best", "Best available"]],
-      mov: [["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["best", "Best available"]],
-      mp3: [["320", "320 kbps"], ["192", "192 kbps"], ["128", "128 kbps"]],
-      wav: [["48000", "48 kHz"], ["44100", "44.1 kHz"], ["16000", "16 kHz"]]
+      mp4: [["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["best", "Best available"]]
     };
     function defaultQuality(format) {
-      if (format === "mp3") return "192";
-      if (format === "wav") return "44100";
       return "1080";
     }
     const clipsEl = document.querySelector("#clips");
@@ -155,10 +150,7 @@
     const logEl = document.querySelector("#log");
     const progressTitle = document.querySelector("#progress-title");
     let presets = {
-      mp4: "C:\\Users\\Or\\Downloads\\Clips",
-      mov: "C:\\Users\\Or\\Downloads\\Clips",
-      mp3: "C:\\Users\\Or\\Downloads\\Music",
-      wav: "C:\\Users\\Or\\Downloads\\Music"
+      mp4: "C:\\Users\\Or\\Downloads\\Clips"
     };
     let toolsReady = false;
 
@@ -251,7 +243,7 @@
         <div class="grid">
           <label class="span-2"><span>Link</span><input name="url" type="url" placeholder="https://www.youtube.com/watch?v=..." required></label>
           <div class="span-2"><span class="choice-label">Save to folder</span><div class="folder-row"><input name="folder" type="text" required aria-label="Save to folder"><button class="ghost browse" type="button">Browse</button></div></div>
-          <label><span>File</span><select name="format"><option value="mp4">MP4 video</option><option value="mov">MOV video</option><option value="mp3">MP3 audio</option><option value="wav">WAV audio</option></select></label>
+          <label><span>File</span><select name="format"><option value="mp4">MP4 video</option></select></label>
           <label><span>Quality</span><select name="quality"></select></label>
         </div>
         <div class="parts-bar">

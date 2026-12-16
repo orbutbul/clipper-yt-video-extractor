@@ -23,8 +23,6 @@ function youtubeVideoId(href) {
 }
 
 function defaultQuality(format) {
-  if (format === "mp3") return "192";
-  if (format === "wav") return "44100";
   return "1080";
 }
 
@@ -32,23 +30,14 @@ const CLIPPER_SERVER = "http://127.0.0.1:8765";
 
 const CLIPPER_QUALITY = {
   mp4: [["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["best", "Best available"]],
-  mov: [["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["best", "Best available"]],
-  mp3: [["320", "320 kbps"], ["192", "192 kbps"], ["128", "128 kbps"]],
-  wav: [["48000", "48 kHz"], ["44100", "44.1 kHz"], ["16000", "16 kHz"]],
 };
 
 const CLIPPER_PRESETS = {
   mp4: "C:\\Users\\Or\\Downloads\\Clips",
-  mov: "C:\\Users\\Or\\Downloads\\Clips",
-  mp3: "C:\\Users\\Or\\Downloads\\Music",
-  wav: "C:\\Users\\Or\\Downloads\\Music",
 };
 
 const CLIPPER_FORMAT_LABELS = {
   mp4: "MP4 video",
-  mov: "MOV video",
-  mp3: "MP3 audio",
-  wav: "WAV audio",
 };
 
 function fillQualitySelect(select, format, preferred) {
@@ -107,5 +96,26 @@ async function probeClipperServer() {
     return health.ok;
   } catch {
     return false;
+  }
+}
+
+function logToClipper(source, message, jobId) {
+  fetch(`${CLIPPER_SERVER}/api/log`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source: source || "ext", message: String(message || ""), job_id: jobId || "" }),
+  }).catch(() => {});
+}
+
+function stopClipperServer() {
+  try {
+    navigator.sendBeacon(`${CLIPPER_SERVER}/api/shutdown`);
+  } catch {
+    /* popup may already be tearing down */
+  }
+  try {
+    fetch(`${CLIPPER_SERVER}/api/shutdown`, { method: "POST", keepalive: true }).catch(() => {});
+  } catch {
+    /* ignore */
   }
 }

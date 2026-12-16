@@ -129,11 +129,7 @@ def assert_quality(saved: Path, info: dict, case: dict, part: dict) -> None:
     if part.get("need_audio"):
         assert "audio" in kinds, f"{saved.name} has no audio"
     assert saved.suffix.lower() == f".{kind}"
-    if kind == "mp3":
-        assert "mp3" in codecs
-    if kind == "wav":
-        assert "pcm_s16le" in codecs
-    if kind in {"mp4", "mov"}:
+    if kind == "mp4":
         assert "h264" in codecs
     height_max = case.get("expect_height_max")
     if height_max:
