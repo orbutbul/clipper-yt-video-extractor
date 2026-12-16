@@ -1,0 +1,664 @@
+"""Local page for saving YouTube clips with yt-dlp."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+HOST = "127.0.0.1"
+PORT = 8765
+ROOT = Path(__file__).resolve().parent
+DOWNLOADS = Path.home() / "Downloads"
+PRESETS = {
+    "mp4": DOWNLOADS / "Clips",
+    "mp3": DOWNLOADS / "Music",
+}
+VIDEO_FORMATS = {
+    "best": "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b",
+    "1080": "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba[ext=m4a]/b",
+    "720": "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba[ext=m4a]/b",
+    "480": "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480]+ba[ext=m4a]/b",
+}
+AUDIO_BITRATES = {"320": "320k", "192": "192k", "128": "128k"}
+MAX_CLIPS = 40
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+HIDDEN_BIN = ROOT / "hidden-bin"
+YT_DLP = [sys.executable, "-m", "yt_dlp"]
+
+lock = threading.Lock()
+browse_lock = threading.Lock()
+jobs: dict[str, dict] = {}
+busy = False
+produced: set[str] = set()
+
+
+def tool_status() -> dict:
+    return {
+        "yt_dlp": shutil.which("yt-dlp") is not None,
+        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "ffprobe": shutil.which("ffprobe") is not None,
+    }
+
+
+def parse_time(value: str) -> float | None:
+    text = "".join(str(value or "").split())
+    if not text:
+        return None
+    if not re.fullmatch(r"\d+(?::\d{1,2}){0,2}(?:\.\d+)?", text):
+        raise ValueError(f"Couldn't read the time \"{value}\". Use 1:20, or +15 for a length.")
+    parts = [float(part) for part in text.split(":")]
+    if any(part >= 60 for part in parts[1:]):
+        raise ValueError(f"Couldn't read the time \"{value}\". Seconds and minutes stay under 60.")
+    if len(parts) == 1:
+        return parts[0]
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
+def resolve_span(start_raw: str, end_raw: str, label: str) -> tuple[float | None, float | None]:
+    start_text = "".join(str(start_raw or "").split())
+    if start_text.startswith("+"):
+        raise ValueError(f"{label}: put +15 in the end box. That counts seconds after the start.")
+    try:
+        start = parse_time(start_text)
+    except ValueError as error:
+        raise ValueError(f"{label}: {error}") from error
+    end_text = "".join(str(end_raw or "").split())
+    if end_text.startswith("+"):
+        try:
+            length = parse_time(end_text[1:])
+        except ValueError as error:
+            raise ValueError(f"{label}: {error}") from error
+        if length is None or length <= 0:
+            raise ValueError(f"{label}: use +15 or +1:30 for a length after the start.")
+        end = (start or 0) + length
+    else:
+        try:
+            end = parse_time(end_text)
+        except ValueError as error:
+            raise ValueError(f"{label}: {error}") from error
+    if start is not None and end is not None and end <= start:
+        raise ValueError(f"{label} ends at or before it starts.")
+    return start, end
+
+
+def safe_name(name: str, ext: str) -> str:
+    cleaned = "".join(ch for ch in name if ch not in '<>:"/\\|?*' and ord(ch) >= 32).strip().rstrip(". ")
+    if not cleaned:
+        cleaned = "clip"
+    suffix = f".{ext}"
+    if cleaned.lower().endswith(suffix):
+        return cleaned
+    return cleaned + suffix
+
+
+def resolve_folder(raw: str) -> Path:
+    text = str(raw or "").strip().strip('"')
+    if not text:
+        raise ValueError("Choose a folder to save into.")
+    path = Path(text)
+    if not path.is_absolute():
+        path = DOWNLOADS / path
+    path = path.resolve()
+    if path == Path(path.anchor):
+        raise ValueError("Pick a folder inside a drive, not the drive itself.")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def clean_entry(raw: dict, index: int) -> list[dict]:
+    label = f"Clip {index + 1}"
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label} is missing its settings.")
+    url = str(raw.get("url") or "").strip()
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"{label} needs a full link, starting with https://")
+    kind = str(raw.get("format") or "mp4").lower()
+    if kind not in {"mp4", "mp3"}:
+        raise ValueError(f"{label} must be mp4 or mp3.")
+    quality = str(raw.get("quality") or ("1080" if kind == "mp4" else "192"))
+    if kind == "mp4" and quality not in VIDEO_FORMATS:
+        raise ValueError(f"{label} has a video quality this page doesn't know.")
+    if kind == "mp3" and quality not in AUDIO_BITRATES:
+        raise ValueError(f"{label} has an audio quality this page doesn't know.")
+    folder = resolve_folder(str(raw.get("folder") or PRESETS[kind]))
+    parts = raw.get("parts")
+    if not isinstance(parts, list):
+        parts = [{"name": raw.get("name") or "", "start": raw.get("start") or "", "end": raw.get("end") or ""}]
+    if not parts:
+        raise ValueError(f"{label} needs at least one part.")
+    clips = []
+    for part_index, part in enumerate(parts):
+        if not isinstance(part, dict):
+            raise ValueError(f"{label} has a part this page didn't understand.")
+        part_label = label if len(parts) == 1 else f"{label}, part {part_index + 1}"
+        start, end = resolve_span(str(part.get("start") or ""), str(part.get("end") or ""), part_label)
+        clips.append({
+            "url": url,
+            "format": kind,
+            "quality": quality,
+            "start": start,
+            "end": end,
+            "folder": folder,
+            "name": str(part.get("name") or "").strip(),
+            "state": "queued",
+            "message": "Waiting",
+            "path": "",
+        })
+    return clips
+
+
+def open_dialog(initial: str) -> str:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    start = Path(initial.strip().strip('"')) if initial.strip() else DOWNLOADS
+    if start.is_file() or not start.exists():
+        start = start.parent if start.parent.exists() else DOWNLOADS
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    try:
+        chosen = filedialog.askdirectory(
+            parent=root,
+            initialdir=str(start),
+            title="Choose a folder",
+            mustexist=False,
+        )
+    finally:
+        root.destroy()
+    return chosen or ""
+
+
+def public_job(job: dict) -> dict:
+    return {
+        "id": job["id"],
+        "status": job["status"],
+        "error": job["error"],
+        "clips": [
+            {
+                "name": clip["name"] or "Untitled",
+                "state": clip["state"],
+                "message": clip["message"],
+                "path": clip["path"],
+            }
+            for clip in job["clips"]
+        ],
+        "log": job["log"][-80:],
+    }
+
+
+def remember(job: dict, text: str) -> None:
+    with lock:
+        job["log"].append(text)
+        if len(job["log"]) > 200:
+            del job["log"][:-200]
+    try:
+        with (ROOT / "host" / "jobs.log").open("a", encoding="utf-8") as handle:
+            handle.write(text.rstrip() + "\n")
+    except OSError:
+        pass
+
+
+def mark(job: dict, index: int, state: str, message: str, path: str = "") -> None:
+    with lock:
+        clip = job["clips"][index]
+        clip["state"] = state
+        clip["message"] = message
+        if path:
+            clip["path"] = path
+
+
+def hidden_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["PATH"] = str(HIDDEN_BIN) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def hidden_kwargs() -> dict:
+    info = None
+    if os.name == "nt":
+        info = subprocess.STARTUPINFO()
+        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        info.wShowWindow = 0
+    return {
+        "creationflags": NO_WINDOW,
+        "startupinfo": info,
+        "env": hidden_env(),
+        "stdin": subprocess.DEVNULL,
+    }
+
+
+def run_command(args: list[str], job: dict) -> int:
+    process = subprocess.Popen(
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **hidden_kwargs(),
+    )
+    assert process.stdout is not None
+    for line in process.stdout:
+        cleaned = line.strip()
+        if cleaned:
+            remember(job, cleaned)
+    return process.wait()
+
+
+titles: dict[str, str] = {}
+
+
+def video_title(url: str) -> str:
+    if url in titles:
+        return titles[url]
+    result = subprocess.run(
+        [
+            *YT_DLP,
+            "--no-update",
+            "--js-runtimes",
+            "node",
+            "--no-playlist",
+            "--print",
+            "%(title)s",
+            url,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **hidden_kwargs(),
+    )
+    title = (result.stdout or "").strip().splitlines()
+    if result.returncode != 0 or not title:
+        raise RuntimeError((result.stderr or result.stdout or "Couldn't read the video title.").strip())
+    titles[url] = title[-1].strip()
+    return titles[url]
+
+
+def download_source(url: str, kind: str, quality: str, work: Path, job: dict) -> Path:
+    target = work / ("source.%(ext)s")
+    args = [*YT_DLP]
+    if kind == "mp4":
+        args += ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
+    else:
+        args += ["-f", "ba[ext=m4a]/ba"]
+    args += [
+        "--no-update",
+        "--js-runtimes",
+        "node",
+        "--no-playlist",
+        "--retries",
+        "10",
+        "--fragment-retries",
+        "10",
+        "--newline",
+        "-o",
+        str(target),
+        url,
+    ]
+    code = run_command(args, job)
+    if code != 0:
+        detail = next((line for line in reversed(job.get("log") or []) if line and not line.startswith("[download]")), "")
+        raise RuntimeError(detail or "yt-dlp stopped before the download finished.")
+    files = [path for path in work.iterdir() if path.is_file() and not path.name.endswith(".part")]
+    if kind == "mp4":
+        chosen = [path for path in files if path.suffix.lower() == ".mp4"]
+    else:
+        chosen = [path for path in files if path.suffix.lower() in {".m4a", ".webm", ".opus", ".mp3"}]
+    pool = chosen or files
+    if not pool:
+        raise RuntimeError("yt-dlp finished without creating a file.")
+    return max(pool, key=lambda path: path.stat().st_size)
+
+
+def export_clip(source: Path, clip: dict, job: dict) -> Path:
+    ext = clip["format"]
+    title = clip["name"] or video_title(clip["url"])
+    clip["name"] = title
+    folder = Path(clip["folder"])
+    destination = folder / safe_name(title, ext)
+    used = job.setdefault("used_paths", set())
+    stem, suffix = destination.stem, destination.suffix
+    number = 2
+    while str(destination).lower() in used:
+        destination = folder / f"{stem} {number}{suffix}"
+        number += 1
+    used.add(str(destination).lower())
+    start = clip["start"]
+    end = clip["end"]
+    whole = start is None and end is None
+    if ext == "mp4" and whole:
+        shutil.copy2(source, destination)
+        return destination
+
+    args = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+    if start:
+        preroll = min(3.0, start)
+        args += ["-ss", f"{start - preroll:.3f}"]
+        seek_after = preroll
+    else:
+        seek_after = 0.0
+    args += ["-i", str(source)]
+    if seek_after:
+        args += ["-ss", f"{seek_after:.3f}"]
+    if end is not None:
+        span = end - (start or 0)
+        args += ["-t", f"{span:.3f}"]
+    if ext == "mp4":
+        args += [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+        ]
+    else:
+        args += ["-vn", "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATES[clip["quality"]]]
+    args.append(str(destination))
+    code = run_command(args, job)
+    if code != 0 or not destination.exists():
+        raise RuntimeError("ffmpeg couldn't write that clip.")
+    return destination
+
+
+def duration_of(path: Path) -> str:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=nw=1:nk=1",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **hidden_kwargs(),
+    )
+    try:
+        seconds = float((result.stdout or "").strip())
+    except ValueError:
+        return ""
+    minutes, secs = divmod(int(round(seconds)), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def run_job(job: dict) -> None:
+    global busy
+    work = ROOT / "_work" / job["id"]
+    work.mkdir(parents=True, exist_ok=True)
+    grouped: dict[tuple[str, str, str], list[int]] = {}
+    try:
+        for index, clip in enumerate(job["clips"]):
+            grouped.setdefault((clip["url"], clip["format"], clip["quality"]), []).append(index)
+        for (url, kind, quality), indexes in grouped.items():
+            for index in indexes:
+                mark(job, index, "downloading", "Downloading the video")
+            source_dir = work / uuid.uuid4().hex
+            source_dir.mkdir()
+            try:
+                remember(job, f"Downloading {url}")
+                source = download_source(url, kind, quality, source_dir, job)
+            except Exception as error:
+                message = str(error)
+                for index in indexes:
+                    mark(job, index, "error", message)
+                continue
+            for index in indexes:
+                clip = job["clips"][index]
+                mark(job, index, "saving", "Saving the clip")
+                try:
+                    destination = export_clip(source, clip, job)
+                    produced.add(str(destination.resolve()))
+                    length = duration_of(destination)
+                    detail = f"Saved {destination.name}"
+                    if length:
+                        detail += f" ({length})"
+                    mark(job, index, "done", detail, str(destination))
+                    remember(job, detail + f" -> {destination}")
+                except Exception as error:
+                    mark(job, index, "error", str(error))
+                    remember(job, f"Failed: {error}")
+        with lock:
+            states = {clip["state"] for clip in job["clips"]}
+            if states <= {"done"}:
+                job["status"] = "done"
+            elif "done" in states:
+                job["status"] = "finished with errors"
+            else:
+                job["status"] = "error"
+                job["error"] = "None of the clips were saved."
+    except Exception as error:
+        with lock:
+            job["status"] = "error"
+            job["error"] = str(error)
+        remember(job, str(error))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        with lock:
+            busy = False
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt: str, *args) -> None:
+        return
+
+    def apply_cors(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def send_json(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        try:
+            self.send_response(code)
+            self.apply_cors()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            return
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self.apply_cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 1_000_000:
+            raise ValueError("That request is too large.")
+        raw = self.rfile.read(length) if length else b"{}"
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("The page sent something this server didn't understand.")
+        return data
+
+    def do_GET(self) -> None:
+        path = urlparse(self.path).path
+        if path == "/":
+            page = (ROOT / "index.html").read_bytes()
+            self.send_response(200)
+            self.apply_cors()
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
+        if path == "/api/health":
+            self.send_json(200, tool_status() | {"presets": {key: str(value) for key, value in PRESETS.items()}})
+            return
+        if path == "/api/folder":
+            file = ROOT / "host" / "last_folder.txt"
+            picked = file.read_text(encoding="utf-8").strip() if file.exists() else ""
+            self.send_json(200, {"path": picked})
+            return
+        if path.startswith("/api/jobs/"):
+            job_id = path.removeprefix("/api/jobs/")
+            with lock:
+                job = jobs.get(job_id)
+                payload = public_job(job) if job else None
+            if payload is None:
+                self.send_json(404, {"error": "That download is no longer here."})
+                return
+            self.send_json(200, payload)
+            return
+        self.send_json(404, {"error": "Not found."})
+
+    def do_POST(self) -> None:
+        global busy
+        path = urlparse(self.path).path
+        try:
+            data = self.read_json()
+        except (json.JSONDecodeError, ValueError) as error:
+            self.send_json(400, {"error": str(error)})
+            return
+        if path == "/api/jobs":
+            raw_clips = data.get("clips")
+            if not isinstance(raw_clips, list) or not raw_clips:
+                self.send_json(400, {"error": "Add at least one clip."})
+                return
+            missing = [name for name, ok in tool_status().items() if not ok]
+            if missing:
+                self.send_json(400, {"error": "Missing " + ", ".join(missing) + " on this computer."})
+                return
+            try:
+                clips = []
+                for index, raw in enumerate(raw_clips):
+                    clips.extend(clean_entry(raw, index))
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+                return
+            if len(clips) > MAX_CLIPS:
+                self.send_json(400, {"error": f"Save up to {MAX_CLIPS} parts at a time."})
+                return
+            for clip in clips:
+                clip["folder"] = str(clip["folder"])
+            with lock:
+                if busy:
+                    self.send_json(409, {"error": "A download is already running."})
+                    return
+                busy = True
+                job_id = uuid.uuid4().hex[:12]
+                job = {
+                    "id": job_id,
+                    "status": "running",
+                    "error": "",
+                    "clips": clips,
+                    "log": [],
+                }
+                jobs[job_id] = job
+            threading.Thread(target=run_job, args=(job,), daemon=True).start()
+            self.send_json(200, {"id": job_id})
+            return
+        if path == "/api/browse":
+            if not browse_lock.acquire(blocking=False):
+                self.send_json(409, {"error": "The folder menu is already open."})
+                return
+            initial = str(data.get("folder") or "")
+            try:
+                try:
+                    chosen = subprocess.run(
+                        [sys.executable, str(ROOT / "server.py"), "--browse", initial],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        **hidden_kwargs(),
+                    )
+                except OSError as error:
+                    self.send_json(500, {"error": str(error)})
+                    return
+                if chosen.returncode != 0:
+                    detail = (chosen.stderr or "Couldn't open the folder menu.").strip()
+                    self.send_json(500, {"error": detail})
+                    return
+                picked = chosen.stdout.strip()
+                if picked:
+                    try:
+                        (ROOT / "host" / "last_folder.txt").write_text(picked, encoding="utf-8")
+                    except OSError:
+                        pass
+                self.send_json(200, {"path": picked})
+            finally:
+                browse_lock.release()
+            return
+        if path == "/api/reveal":
+            target = str(Path(str(data.get("path") or "")).resolve())
+            with lock:
+                allowed = target in produced
+            if not allowed or not Path(target).exists():
+                self.send_json(404, {"error": "That file isn't one this page just saved."})
+                return
+            subprocess.Popen(["explorer", f"/select,{target}"])
+            self.send_json(200, {"ok": True})
+            return
+        self.send_json(404, {"error": "Not found."})
+
+
+def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "--browse":
+        sys.stdout.write(open_dialog(sys.argv[2] if len(sys.argv) > 2 else ""))
+        return
+    standby = len(sys.argv) > 1 and sys.argv[1] == "--standby"
+    url = f"http://{HOST}:{PORT}"
+    try:
+        server = ThreadingHTTPServer((HOST, PORT), Handler)
+    except OSError:
+        try:
+            import urllib.request
+
+            with urllib.request.urlopen(url + "/api/health", timeout=1):
+                if not standby:
+                    print(f"Clipper is already open at {url}")
+                    webbrowser.open(url)
+                return
+        except Exception:
+            if not standby:
+                print(f"Port {PORT} is already being used by another program.")
+            sys.exit(1)
+    if not standby:
+        print(f"Clipper is open at {url}")
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        if not standby:
+            print("\nStopped.")
+
+
+if __name__ == "__main__":
+    main()
