@@ -1,0 +1,197 @@
+[
+  {
+    "id": "zoo-mp4-480",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "mp4",
+    "quality": "480",
+    "quoted_folder": true,
+    "expect_height_max": 480,
+    "parts": [
+      {
+        "name": "zoo head",
+        "start": "0:00",
+        "end": "+4",
+        "expect_seconds": 4.0,
+        "tolerance": 0.8,
+        "need_video": true,
+        "need_audio": true
+      },
+      {
+        "name": "zoo later",
+        "start": "0:08",
+        "end": "0:12",
+        "expect_seconds": 4.0,
+        "tolerance": 0.8,
+        "need_video": true,
+        "need_audio": true
+      },
+      {
+        "name": "zoo frac",
+        "start": "0:01.5",
+        "end": "0:04.5",
+        "expect_seconds": 3.0,
+        "tolerance": 0.8,
+        "need_video": true,
+        "need_audio": true
+      },
+      {
+        "name": "café クリップ",
+        "start": "0:05",
+        "end": "+3",
+        "expect_seconds": 3.0,
+        "tolerance": 0.8,
+        "need_video": true,
+        "need_audio": true
+      },
+      {
+        "name": "same clip",
+        "start": "0:00",
+        "end": "+2",
+        "expect_seconds": 2.0,
+        "tolerance": 0.8,
+        "need_video": true,
+        "need_audio": true
+      },
+      {
+        "name": "same clip later",
+        "start": "0:02",
+        "end": "+2",
+        "expect_seconds": 2.0,
+        "tolerance": 0.8,
+        "need_video": true,
+        "need_audio": true,
+        "expect_filename": "same clip later.mp4"
+      }
+    ]
+  },
+  {
+    "id": "zoo-whole",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "mp4",
+    "quality": "480",
+    "name": "zoo whole",
+    "start": "",
+    "end": "",
+    "expect_seconds": 19.0,
+    "tolerance": 2.5,
+    "need_video": true,
+    "need_audio": true,
+    "expect_height_max": 480
+  },
+  {
+    "id": "zoo-1080-fallback",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "mp4",
+    "quality": "1080",
+    "name": "zoo 1080",
+    "start": "0:00",
+    "end": "+3",
+    "expect_seconds": 3.0,
+    "tolerance": 0.8,
+    "need_video": true,
+    "need_audio": true,
+    "expect_height_max": 1080
+  },
+  {
+    "id": "zoo-mp3-128",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "mp3",
+    "quality": "128",
+    "name": "zoo audio 128",
+    "start": "0:00",
+    "end": "+5",
+    "expect_seconds": 5.0,
+    "tolerance": 0.8,
+    "need_video": false,
+    "need_audio": true,
+    "expect_bitrate": 128000
+  },
+  {
+    "id": "zoo-mp3-320",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "mp3",
+    "quality": "320",
+    "name": "zoo audio 320",
+    "start": "0:00",
+    "end": "+4",
+    "expect_seconds": 4.0,
+    "tolerance": 0.8,
+    "need_video": false,
+    "need_audio": true,
+    "expect_bitrate": 320000
+  },
+  {
+    "id": "zoo-wav",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "wav",
+    "quality": "44100",
+    "name": "zoo wav",
+    "start": "0:00",
+    "end": "+3",
+    "expect_seconds": 3.0,
+    "tolerance": 0.8,
+    "need_video": false,
+    "need_audio": true,
+    "expect_sample_rate": 44100
+  },
+  {
+    "id": "zoo-mov",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "mov",
+    "quality": "480",
+    "name": "zoo mov",
+    "start": "0:00",
+    "end": "+3",
+    "expect_seconds": 3.0,
+    "tolerance": 0.8,
+    "need_video": true,
+    "need_audio": true,
+    "expect_height_max": 480
+  },
+  {
+    "id": "zoo-shorts",
+    "url": "https://www.youtube.com/shorts/jNQXAC9IVRw",
+    "format": "mp4",
+    "quality": "480",
+    "name": "zoo shorts",
+    "start": "0:00",
+    "end": "+3",
+    "expect_seconds": 3.0,
+    "tolerance": 0.8,
+    "need_video": true,
+    "need_audio": true
+  },
+  {
+    "id": "zoo-reversed",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "mp4",
+    "quality": "480",
+    "name": "zoo reversed",
+    "start": "0:12",
+    "end": "0:08",
+    "expect_error": "rejected",
+    "error_match": "before it starts"
+  },
+  {
+    "id": "zoo-in-past-end",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "mp4",
+    "quality": "480",
+    "name": "zoo in past end",
+    "start": "0:50",
+    "end": "0:55",
+    "expect_error": "failed",
+    "error_match": "in point is past"
+  },
+  {
+    "id": "zoo-out-past-end",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "format": "mp4",
+    "quality": "480",
+    "name": "zoo out past end",
+    "start": "0:00",
+    "end": "1:00",
+    "expect_error": "failed",
+    "error_match": "out point is past"
+  }
+]
