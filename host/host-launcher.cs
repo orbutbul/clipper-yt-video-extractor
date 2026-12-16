@@ -9,16 +9,17 @@ internal static class Program
     {
         var folder = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
         var host = Path.Combine(folder, "host.py");
-        var pythonw = Path.Combine(
+        var localPython = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            @"Programs\Python\Python313\pythonw.exe");
-        if (!File.Exists(pythonw))
+            @"Programs\Python\Python313");
+        var python = Path.Combine(localPython, "python.exe");
+        if (!File.Exists(python))
         {
-            pythonw = Path.Combine(folder, @"..\..\..\AppData\Local\Programs\Python\Python313\pythonw.exe");
+            python = Path.Combine(localPython, "pythonw.exe");
         }
         var start = new ProcessStartInfo
         {
-            FileName = pythonw,
+            FileName = python,
             Arguments = "-u \"" + host + "\"",
             WorkingDirectory = Path.GetFullPath(Path.Combine(folder, "..")),
             UseShellExecute = false,
@@ -33,10 +34,13 @@ internal static class Program
             var stdout = Console.OpenStandardOutput();
             var toHost = new Thread(() => Copy(stdin, process.StandardInput.BaseStream));
             var fromHost = new Thread(() => Copy(process.StandardOutput.BaseStream, stdout));
+            var err = new Thread(() => Copy(process.StandardError.BaseStream, Stream.Null));
             toHost.IsBackground = true;
             fromHost.IsBackground = true;
+            err.IsBackground = true;
             toHost.Start();
             fromHost.Start();
+            err.Start();
             process.WaitForExit();
             return process.ExitCode;
         }

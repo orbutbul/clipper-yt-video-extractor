@@ -15,6 +15,7 @@ py -3 -m pip install -e ".[dev]"
 
 ```powershell
 py -3 -m py_compile server.py host\host.py
+py -3 -m pytest -q
 ruff check .
 ```
 

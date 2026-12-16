@@ -19,3 +19,4 @@ host/ff-*/
 
 _work/
 *.part
+tests/live/output/

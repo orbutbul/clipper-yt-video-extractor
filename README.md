@@ -35,13 +35,21 @@ The launcher starts the server in the background. Open
 
 Default save folders:
 
-- Video: `%USERPROFILE%\Downloads\Clips`
-- Audio: `%USERPROFILE%\Downloads\Music`
+- Video (MP4 / MOV): `%USERPROFILE%\Downloads\Clips`
+- Audio (MP3 / WAV): `%USERPROFILE%\Downloads\Music`
+
+YouTube does not serve MOV or WAV. Clipper downloads the usual YouTube streams, then ffmpeg writes those containers locally.
 
 ## Firefox extension
 
 Load `extension/manifest.json` from `about:debugging` (temporary add-on), or
 run `Install Clipper in Firefox.bat` so Clipper starts with the browser.
+
+The toolbar popup is for marking and saving. File type, quality, folder, clip
+padding, name conflicts, and the local server live on the settings page: open
+**Settings** in the popup, or **about:addons → Clipper → Preferences**. The
+popup follows the Firefox theme when the theme API exposes colors. After a
+code change, reload the temporary add-on.
 
 Build the native host (hides helper consoles) before using Browse / Save from
 the toolbar:
@@ -63,6 +71,25 @@ host/                Native messaging + process helper
 firefox/             Autoconfig that reloads the add-on at startup
 scripts/             Build and install helpers
 ```
+
+## Tests
+
+Unit tests stay off the network. They check time parsing, clip validation, and
+the local HTTP API.
+
+```powershell
+py -3 -m pip install -r requirements.txt pytest
+py -3 -m pytest -q
+```
+
+Live cases hit real YouTube videos through Clipper, then ffprobe-check duration
+and streams. They stay off GitHub Actions. On this PC:
+
+```powershell
+.\scripts\run-live-tests.ps1
+```
+
+Cases live in `tests/live/cases.json`. Files are written to a temp folder and deleted when the suite finishes.
 
 ## License
 

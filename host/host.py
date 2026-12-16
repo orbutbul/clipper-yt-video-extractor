@@ -83,7 +83,7 @@ def listening_pids() -> list[int]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=20,
+        timeout=5,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     pids: list[int] = []
@@ -129,12 +129,12 @@ def main() -> None:
             stop_server()
             if not healthy():
                 start_server()
-            running = wait_until(healthy, 12)
+            running = wait_until(healthy, 8)
             send_message({"ok": running, "running": running, "error": "" if running else "Clipper didn't start."})
             return
         if not healthy():
             start_server()
-            if not wait_until(healthy, 12):
+            if not wait_until(healthy, 8):
                 send_message({"ok": False, "running": False, "error": "Clipper didn't start. Double-click Open Clipper.bat once."})
                 return
         send_message({"ok": True, "running": True})
