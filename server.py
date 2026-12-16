@@ -58,6 +58,39 @@ MAX_CLIPS = 40
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HIDDEN_BIN = ROOT / "hidden-bin"
 YT_DLP = [sys.executable, "-m", "yt_dlp"]
+YT_DLP_FLAGS = [
+    "--no-update",
+    "--js-runtimes",
+    "node",
+    "--no-playlist",
+    "--retries",
+    "10",
+    "--fragment-retries",
+    "10",
+    "--extractor-retries",
+    "3",
+    "--newline",
+]
+
+
+def yt_dlp_command(*extra: str) -> list[str]:
+    args = [*YT_DLP, *YT_DLP_FLAGS, *extra]
+    browser = os.environ.get("CLIPPER_COOKIES_FROM_BROWSER", "").strip()
+    if browser:
+        args[len(YT_DLP) : len(YT_DLP)] = ["--cookies-from-browser", browser]
+    return args
+
+
+def log_has_403(job: dict) -> bool:
+    return any("403" in line or "Forbidden" in line for line in (job.get("log") or [])[-40:])
+
+
+def clear_ytdlp_cache() -> None:
+    subprocess.run(
+        [*YT_DLP, "--rm-cache-dir"],
+        capture_output=True,
+        **hidden_kwargs(),
+    )
 
 lock = threading.Lock()
 browse_lock = threading.Lock()
@@ -365,14 +398,7 @@ def video_title(url: str) -> str:
         return titles[url]
     result = subprocess.run(
         [
-            *YT_DLP,
-            "--no-update",
-            "--js-runtimes",
-            "node",
-            "--no-playlist",
-            "--print",
-            "%(title)s",
-            url,
+            *yt_dlp_command("--print", "%(title)s", url),
         ],
         capture_output=True,
         text=True,
@@ -389,29 +415,42 @@ def video_title(url: str) -> str:
 
 def download_source(url: str, kind: str, quality: str, work: Path, job: dict) -> Path:
     target = work / ("source.%(ext)s")
-    args = [*YT_DLP]
-    if kind in VIDEO_KINDS:
-        args += ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
-    else:
-        args += ["-f", "ba[ext=m4a]/ba"]
-    args += [
-        "--no-update",
-        "--js-runtimes",
-        "node",
-        "--no-playlist",
-        "--retries",
-        "10",
-        "--fragment-retries",
-        "10",
-        "--newline",
-        "-o",
-        str(target),
-        url,
+    format_args = (
+        ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
+        if kind in VIDEO_KINDS
+        else ["-f", "ba[ext=m4a]/ba"]
+    )
+    attempts = [
+        format_args,
+        format_args + ["--extractor-args", "youtube:player_client=tv,android_vr,web"],
+        ["-f", "b/ba/b*", "--merge-output-format", "mp4"] if kind in VIDEO_KINDS else ["-f", "ba/b"],
     ]
-    code = run_command(args, job)
+    last_detail = ""
+    for index, extra in enumerate(attempts):
+        if index:
+            remember(job, "YouTube blocked that stream. Trying another way…")
+            clear_ytdlp_cache()
+            for leftover in work.iterdir():
+                if leftover.is_file():
+                    leftover.unlink(missing_ok=True)
+        args = yt_dlp_command(*extra, "-o", str(target), url)
+        code = run_command(args, job)
+        if code == 0:
+            break
+        last_detail = next(
+            (line for line in reversed(job.get("log") or []) if line and not line.startswith("[download]")),
+            "",
+        )
+        if not log_has_403(job):
+            break
+    else:
+        code = 1
     if code != 0:
-        detail = next((line for line in reversed(job.get("log") or []) if line and not line.startswith("[download]")), "")
-        raise RuntimeError(detail or "yt-dlp stopped before the download finished.")
+        if log_has_403(job):
+            raise RuntimeError(
+                "YouTube refused the file (HTTP 403). Update yt-dlp, then Refresh the server in Settings and try again."
+            )
+        raise RuntimeError(last_detail or "yt-dlp stopped before the download finished.")
     files = [path for path in work.iterdir() if path.is_file() and not path.name.endswith(".part")]
     if kind in VIDEO_KINDS:
         chosen = [path for path in files if path.suffix.lower() == ".mp4"]

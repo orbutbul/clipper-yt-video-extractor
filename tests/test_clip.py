@@ -140,6 +140,11 @@ def test_clamp_span_caps_end():
     assert end == 19.0
 
 
+def test_log_has_403():
+    assert server.log_has_403({"log": ["ERROR: unable to download video data: HTTP Error 403: Forbidden"]})
+    assert not server.log_has_403({"log": ["[download] 100%"]})
+
+
 def test_parse_download_percent():
     assert server.parse_download_percent("[download]  45.2% of 10MiB") == 45.2
     assert server.parse_download_percent("Saved clip.mp4") is None

@@ -12,7 +12,7 @@ license = { text = "MIT" }
 authors = [{ name = "Clipper contributors" }]
 keywords = ["youtube", "yt-dlp", "ffmpeg", "clips"]
 dependencies = [
-  "yt-dlp>=2026.8.19",
+  "yt-dlp>=2026.12.12",
 ]
 
 [project.optional-dependencies]

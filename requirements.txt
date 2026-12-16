@@ -5,4 +5,4 @@
 #   ffmpeg 8+   https://ffmpeg.org
 #   ffprobe     bundled with ffmpeg
 #   Node.js     used by yt-dlp as a YouTube JS runtime
-yt-dlp>=2026.8.19
+yt-dlp>=2026.12.12
