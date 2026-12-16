@@ -660,7 +660,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json(200, payload)
             return
-        self.send_json(404, {"error": "Not found."})
+        self.send_json(404, {"error": f"Clipper has no page at {path}."})
 
     def do_POST(self) -> None:
         global busy
@@ -778,7 +778,7 @@ class Handler(BaseHTTPRequestHandler):
             subprocess.Popen(["explorer", f"/select,{target}"])
             self.send_json(200, {"ok": True})
             return
-        self.send_json(404, {"error": "Not found."})
+        self.send_json(404, {"error": f"Clipper has no page at {path}."})
 
 
 def main() -> None:

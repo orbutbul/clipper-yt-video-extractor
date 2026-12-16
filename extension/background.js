@@ -83,7 +83,8 @@ async function fileExists({ folder, name, format }) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ folder: folder || "", name: name || "", format: format || "mp4" }),
   });
-  const payload = await response.json();
+  const payload = await response.json().catch(() => ({}));
+  if (response.status === 404) return { exists: false };
   if (!response.ok) throw new Error(payload.error || "Couldn't check that name.");
   return payload;
 }

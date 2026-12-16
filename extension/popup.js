@@ -8,6 +8,8 @@ const defaultsEl = document.querySelector("#defaults");
 const saveButton = document.querySelector("#save");
 const clearButton = document.querySelector("#clear");
 const settingsButton = document.querySelector("#settings");
+const folderEl = document.querySelector("#folder");
+const browseButton = document.querySelector("#browse");
 const recentBox = document.querySelector("#recent");
 const recentList = document.querySelector("#recent-list");
 const progressBox = document.querySelector("#progress");
@@ -34,11 +36,10 @@ function setStatus(text, kind) {
 function paintDefaults() {
   const kind = CLIPPER_FORMAT_LABELS[saveDefaults.format] || saveDefaults.format;
   const quality = qualityLabel(saveDefaults.format, saveDefaults.quality);
-  const folder = shortFolder(saveDefaults.folder);
   const pads = [];
   if (saveDefaults.padBefore) pads.push(`-${saveDefaults.padBefore}s`);
   if (saveDefaults.padAfter) pads.push(`+${saveDefaults.padAfter}s`);
-  defaultsEl.textContent = `${kind}, ${quality} → ${folder}${pads.length ? ` (${pads.join(" / ")})` : ""}`;
+  defaultsEl.textContent = `${kind}, ${quality}${pads.length ? ` (${pads.join(" / ")})` : ""}`;
 }
 
 function paintProgress(percent, text) {
@@ -158,6 +159,7 @@ function applyStored(stored) {
     nameConflict: stored.nameConflict === "stop" ? "stop" : "ask",
   };
   paintDefaults();
+  if (folderEl && document.activeElement !== folderEl) folderEl.value = saveDefaults.folder;
 }
 
 ext.storage.onChanged.addListener((changes, area) => {
@@ -179,6 +181,37 @@ nameEl.addEventListener("input", () => {
   ext.storage.local.set({ clipName: nameEl.value });
 });
 
+function persistFolder(path) {
+  const folder = String(path || "").trim();
+  if (!folder) return;
+  saveDefaults.folder = folder;
+  folderEl.value = folder;
+  paintDefaults();
+  ext.storage.local.set({ folder, customFolder: folder });
+}
+
+folderEl.addEventListener("change", () => persistFolder(folderEl.value));
+folderEl.addEventListener("blur", () => persistFolder(folderEl.value));
+
+browseButton.addEventListener("click", async () => {
+  browseButton.disabled = true;
+  setStatus("Opening the folder menu…", "");
+  try {
+    const result = await ext.runtime.sendMessage({ type: "browse", folder: folderEl.value || saveDefaults.folder });
+    if (result?.error) throw new Error(result.error);
+    if (result?.path) {
+      persistFolder(result.path);
+      setStatus(`Saving to ${shortFolder(result.path)}`, "ok");
+    } else {
+      setStatus("No folder was chosen.", "");
+    }
+  } catch (error) {
+    setStatus(error.message || "Couldn't open the folder menu.", "error");
+  } finally {
+    browseButton.disabled = false;
+  }
+});
+
 clearButton.addEventListener("click", async () => {
   if (tabId == null) return;
   const state = await ext.tabs.sendMessage(tabId, { type: "clear" });
@@ -190,11 +223,14 @@ async function resolveClipName(name) {
   if (!name) return name;
   const result = await ext.runtime.sendMessage({
     type: "exists",
-    folder: saveDefaults.folder,
+    folder: folderEl.value.trim() || saveDefaults.folder,
     name,
     format: saveDefaults.format,
   });
-  if (result?.error) throw new Error(result.error);
+  if (result?.error) {
+    if (/not found/i.test(result.error)) return name;
+    throw new Error(result.error);
+  }
   if (!result?.exists) return name;
   if (saveDefaults.nameConflict === "stop") {
     throw new Error(`${name} is already in that folder. Change the name or the folder in Settings.`);
@@ -218,7 +254,7 @@ saveButton.addEventListener("click", async () => {
         url: current.url,
         format: saveDefaults.format,
         quality: saveDefaults.quality,
-        folder: saveDefaults.folder,
+        folder: folderEl.value.trim() || saveDefaults.folder,
         name,
         videoTitle: current.title || "",
         start: formatTime(padded.start),

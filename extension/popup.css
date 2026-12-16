@@ -133,10 +133,19 @@ button {
   cursor: pointer;
 }
 
-#clear, #settings {
+.folder { display: flex; gap: 8px; }
+
+.folder input { flex: 1; }
+
+#clear, #settings, #browse {
   background: transparent;
   color: var(--ink);
   border: 1px solid var(--line);
+}
+
+#browse {
+  align-self: end;
+  margin-top: 4px;
 }
 
 .defaults {
