@@ -21,8 +21,13 @@ ROOT = Path(__file__).resolve().parent
 DOWNLOADS = Path.home() / "Downloads"
 PRESETS = {
     "mp4": DOWNLOADS / "Clips",
+    "mov": DOWNLOADS / "Clips",
     "mp3": DOWNLOADS / "Music",
+    "wav": DOWNLOADS / "Music",
 }
+VIDEO_KINDS = frozenset({"mp4", "mov"})
+AUDIO_KINDS = frozenset({"mp3", "wav"})
+KNOWN_FORMATS = VIDEO_KINDS | AUDIO_KINDS
 VIDEO_FORMATS = {
     "best": "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b",
     "1080": "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba[ext=m4a]/b",
@@ -30,6 +35,25 @@ VIDEO_FORMATS = {
     "480": "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480]+ba[ext=m4a]/b",
 }
 AUDIO_BITRATES = {"320": "320k", "192": "192k", "128": "128k"}
+WAV_RATES = {"48000": "48000", "44100": "44100", "16000": "16000"}
+
+
+def default_quality(kind: str) -> str:
+    if kind == "mp3":
+        return "192"
+    if kind == "wav":
+        return "44100"
+    return "1080"
+
+
+def quality_allowed(kind: str, quality: str) -> bool:
+    if kind in VIDEO_KINDS:
+        return quality in VIDEO_FORMATS
+    if kind == "mp3":
+        return quality in AUDIO_BITRATES
+    if kind == "wav":
+        return quality in WAV_RATES
+    return False
 MAX_CLIPS = 40
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HIDDEN_BIN = ROOT / "hidden-bin"
@@ -93,6 +117,66 @@ def resolve_span(start_raw: str, end_raw: str, label: str) -> tuple[float | None
     return start, end
 
 
+DOWNLOAD_PERCENT = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
+NAME_CONFLICTS = frozenset({"ask", "stop"})
+
+
+def parse_download_percent(text: str) -> float | None:
+    match = DOWNLOAD_PERCENT.search(text or "")
+    if not match:
+        return None
+    return float(match.group(1))
+
+
+def parse_padding(raw: dict) -> tuple[float, float]:
+    def read(key: str) -> float:
+        value = raw.get(key)
+        if value in (None, ""):
+            return 0.0
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Padding has to be a number of seconds.") from error
+        if seconds < 0:
+            raise ValueError("Padding can't be negative.")
+        if seconds > 60:
+            raise ValueError("Padding stays under 60 seconds.")
+        return seconds
+
+    return read("pad_before"), read("pad_after")
+
+
+def apply_padding(start: float | None, end: float | None, pad_before: float, pad_after: float) -> tuple[float | None, float | None]:
+    new_start = start if start is None else max(0.0, start - pad_before)
+    new_end = end if end is None else end + pad_after
+    return new_start, new_end
+
+
+def clamp_span(start: float | None, end: float | None, duration: float) -> tuple[float | None, float | None]:
+    if start is not None:
+        start = min(max(0.0, start), max(0.0, duration))
+    if end is not None:
+        end = min(max(0.0, end), duration)
+    return start, end
+
+
+def destination_for(folder: Path, name: str, ext: str) -> Path:
+    return Path(folder) / safe_name(name or "clip", ext)
+
+
+def check_span(start: float | None, end: float | None, duration: float, label: str) -> None:
+    if duration <= 0:
+        raise ValueError(f"{label}: couldn't read how long that video is.")
+    if start is not None and start < 0:
+        raise ValueError(f"{label}: the start is before 0:00.")
+    if start is not None and start >= duration:
+        raise ValueError(f"{label}: the in point is past the end of the video.")
+    if end is not None and end > duration + 0.05:
+        raise ValueError(f"{label}: the out point is past the end of the video.")
+    if start is not None and end is not None and end <= start:
+        raise ValueError(f"{label} ends at or before it starts.")
+
+
 def safe_name(name: str, ext: str) -> str:
     cleaned = "".join(ch for ch in name if ch not in '<>:"/\\|?*' and ord(ch) >= 32).strip().rstrip(". ")
     if not cleaned:
@@ -126,14 +210,16 @@ def clean_entry(raw: dict, index: int) -> list[dict]:
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError(f"{label} needs a full link, starting with https://")
     kind = str(raw.get("format") or "mp4").lower()
-    if kind not in {"mp4", "mp3"}:
-        raise ValueError(f"{label} must be mp4 or mp3.")
-    quality = str(raw.get("quality") or ("1080" if kind == "mp4" else "192"))
-    if kind == "mp4" and quality not in VIDEO_FORMATS:
-        raise ValueError(f"{label} has a video quality this page doesn't know.")
-    if kind == "mp3" and quality not in AUDIO_BITRATES:
-        raise ValueError(f"{label} has an audio quality this page doesn't know.")
+    if kind not in KNOWN_FORMATS:
+        raise ValueError(f"{label} must be mp4, mov, mp3, or wav.")
+    quality = str(raw.get("quality") or default_quality(kind))
+    if not quality_allowed(kind, quality):
+        raise ValueError(f"{label} has a quality this page doesn't know.")
     folder = resolve_folder(str(raw.get("folder") or PRESETS[kind]))
+    policy = str(raw.get("name_conflict") or "ask").lower()
+    if policy not in NAME_CONFLICTS:
+        raise ValueError(f"{label}: name conflict must be ask or stop.")
+    pad_before, pad_after = parse_padding(raw)
     parts = raw.get("parts")
     if not isinstance(parts, list):
         parts = [{"name": raw.get("name") or "", "start": raw.get("start") or "", "end": raw.get("end") or ""}]
@@ -144,15 +230,21 @@ def clean_entry(raw: dict, index: int) -> list[dict]:
         if not isinstance(part, dict):
             raise ValueError(f"{label} has a part this page didn't understand.")
         part_label = label if len(parts) == 1 else f"{label}, part {part_index + 1}"
-        start, end = resolve_span(str(part.get("start") or ""), str(part.get("end") or ""), part_label)
+        mark_start, mark_end = resolve_span(str(part.get("start") or ""), str(part.get("end") or ""), part_label)
+        start, end = apply_padding(mark_start, mark_end, pad_before, pad_after)
         clips.append({
             "url": url,
             "format": kind,
             "quality": quality,
             "start": start,
             "end": end,
+            "mark_start": mark_start,
+            "mark_end": mark_end,
             "folder": folder,
             "name": str(part.get("name") or "").strip(),
+            "name_conflict": policy,
+            "pad_before": pad_before,
+            "pad_after": pad_after,
             "state": "queued",
             "message": "Waiting",
             "path": "",
@@ -197,6 +289,8 @@ def public_job(job: dict) -> dict:
             for clip in job["clips"]
         ],
         "log": job["log"][-80:],
+        "progress": job.get("progress"),
+        "progress_text": job.get("progress_text") or "",
     }
 
 
@@ -205,6 +299,10 @@ def remember(job: dict, text: str) -> None:
         job["log"].append(text)
         if len(job["log"]) > 200:
             del job["log"][:-200]
+        percent = parse_download_percent(text)
+        if percent is not None:
+            job["progress"] = percent
+            job["progress_text"] = f"Downloading {percent:.0f}%"
     try:
         with (ROOT / "host" / "jobs.log").open("a", encoding="utf-8") as handle:
             handle.write(text.rstrip() + "\n")
@@ -292,7 +390,7 @@ def video_title(url: str) -> str:
 def download_source(url: str, kind: str, quality: str, work: Path, job: dict) -> Path:
     target = work / ("source.%(ext)s")
     args = [*YT_DLP]
-    if kind == "mp4":
+    if kind in VIDEO_KINDS:
         args += ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
     else:
         args += ["-f", "ba[ext=m4a]/ba"]
@@ -315,7 +413,7 @@ def download_source(url: str, kind: str, quality: str, work: Path, job: dict) ->
         detail = next((line for line in reversed(job.get("log") or []) if line and not line.startswith("[download]")), "")
         raise RuntimeError(detail or "yt-dlp stopped before the download finished.")
     files = [path for path in work.iterdir() if path.is_file() and not path.name.endswith(".part")]
-    if kind == "mp4":
+    if kind in VIDEO_KINDS:
         chosen = [path for path in files if path.suffix.lower() == ".mp4"]
     else:
         chosen = [path for path in files if path.suffix.lower() in {".m4a", ".webm", ".opus", ".mp3"}]
@@ -330,11 +428,14 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
     title = clip["name"] or video_title(clip["url"])
     clip["name"] = title
     folder = Path(clip["folder"])
-    destination = folder / safe_name(title, ext)
+    destination = destination_for(folder, title, ext)
     used = job.setdefault("used_paths", set())
+    taken = str(destination).lower() in used or destination.exists()
+    if taken and clip.get("name_conflict") != "number":
+        raise ValueError(f"{title}: a file with that name is already in the folder.")
     stem, suffix = destination.stem, destination.suffix
     number = 2
-    while str(destination).lower() in used:
+    while str(destination).lower() in used or destination.exists():
         destination = folder / f"{stem} {number}{suffix}"
         number += 1
     used.add(str(destination).lower())
@@ -358,7 +459,7 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
     if end is not None:
         span = end - (start or 0)
         args += ["-t", f"{span:.3f}"]
-    if ext == "mp4":
+    if ext in VIDEO_KINDS:
         args += [
             "-c:v",
             "libx264",
@@ -372,9 +473,13 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
             "aac",
             "-b:a",
             "192k",
-            "-movflags",
-            "+faststart",
         ]
+        if ext == "mp4":
+            args += ["-movflags", "+faststart"]
+        else:
+            args += ["-f", "mov"]
+    elif ext == "wav":
+        args += ["-vn", "-c:a", "pcm_s16le", "-ar", WAV_RATES[clip["quality"]]]
     else:
         args += ["-vn", "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATES[clip["quality"]]]
     args.append(str(destination))
@@ -384,7 +489,7 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
     return destination
 
 
-def duration_of(path: Path) -> str:
+def probe_seconds(path: Path) -> float | None:
     result = subprocess.run(
         [
             "ffprobe",
@@ -403,8 +508,14 @@ def duration_of(path: Path) -> str:
         **hidden_kwargs(),
     )
     try:
-        seconds = float((result.stdout or "").strip())
+        return float((result.stdout or "").strip())
     except ValueError:
+        return None
+
+
+def duration_of(path: Path) -> str:
+    seconds = probe_seconds(path)
+    if seconds is None:
         return ""
     minutes, secs = divmod(int(round(seconds)), 60)
     hours, minutes = divmod(minutes, 60)
@@ -434,16 +545,29 @@ def run_job(job: dict) -> None:
                 for index in indexes:
                     mark(job, index, "error", message)
                 continue
+            length = probe_seconds(source)
             for index in indexes:
                 clip = job["clips"][index]
                 mark(job, index, "saving", "Saving the clip")
                 try:
+                    if length is None:
+                        raise ValueError("Couldn't read how long that video is.")
+                    check_span(
+                        clip.get("mark_start", clip["start"]),
+                        clip.get("mark_end", clip["end"]),
+                        length,
+                        clip["name"] or "This clip",
+                    )
+                    clip["start"], clip["end"] = clamp_span(clip["start"], clip["end"], length)
+                    with lock:
+                        job["progress"] = 100
+                        job["progress_text"] = "Saving the clip"
                     destination = export_clip(source, clip, job)
                     produced.add(str(destination.resolve()))
-                    length = duration_of(destination)
+                    saved_length = duration_of(destination)
                     detail = f"Saved {destination.name}"
-                    if length:
-                        detail += f" ({length})"
+                    if saved_length:
+                        detail += f" ({saved_length})"
                     mark(job, index, "done", detail, str(destination))
                     remember(job, detail + f" -> {destination}")
                 except Exception as error:
@@ -567,6 +691,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
             for clip in clips:
                 clip["folder"] = str(clip["folder"])
+                if clip["name"]:
+                    existing = destination_for(clip["folder"], clip["name"], clip["format"])
+                    if existing.exists() and clip.get("name_conflict") != "number":
+                        self.send_json(
+                            409,
+                            {
+                                "error": f"{clip['name']}: a file with that name is already in the folder.",
+                                "code": "name_taken",
+                                "path": str(existing),
+                            },
+                        )
+                        return
             with lock:
                 if busy:
                     self.send_json(409, {"error": "A download is already running."})
@@ -583,6 +719,22 @@ class Handler(BaseHTTPRequestHandler):
                 jobs[job_id] = job
             threading.Thread(target=run_job, args=(job,), daemon=True).start()
             self.send_json(200, {"id": job_id})
+            return
+        if path == "/api/exists":
+            try:
+                folder = resolve_folder(str(data.get("folder") or ""))
+                name = str(data.get("name") or "").strip()
+                kind = str(data.get("format") or "mp4").lower()
+                if kind not in KNOWN_FORMATS:
+                    raise ValueError("Format must be mp4, mov, mp3, or wav.")
+                if not name:
+                    self.send_json(200, {"exists": False, "path": ""})
+                    return
+                path_on_disk = destination_for(folder, name, kind)
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+                return
+            self.send_json(200, {"exists": path_on_disk.exists(), "path": str(path_on_disk)})
             return
         if path == "/api/browse":
             if not browse_lock.acquire(blocking=False):

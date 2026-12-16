@@ -1,0 +1,157 @@
+import json
+import threading
+from http.server import ThreadingHTTPServer
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+
+import server
+
+
+@pytest.fixture
+def api():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        yield base
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def get(url):
+    with urlopen(url, timeout=3) as response:
+        return response.status, json.loads(response.read().decode())
+
+
+def post(url, payload):
+    raw = json.dumps(payload).encode()
+    request = Request(url, data=raw, method="POST", headers={"Content-Type": "application/json"})
+    try:
+        with urlopen(request, timeout=3) as response:
+            return response.status, json.loads(response.read().decode())
+    except HTTPError as error:
+        return error.code, json.loads(error.read().decode())
+
+
+def test_health(api):
+    status, body = get(f"{api}/api/health")
+    assert status == 200
+    assert "yt_dlp" in body
+    assert "ffmpeg" in body
+    assert body["presets"]["mp4"].endswith("Clips")
+    assert body["presets"]["mov"].endswith("Clips")
+    assert body["presets"]["mp3"].endswith("Music")
+    assert body["presets"]["wav"].endswith("Music")
+
+
+def test_jobs_reject_empty_list(api):
+    status, body = post(f"{api}/api/jobs", {"clips": []})
+    assert status == 400
+    assert "at least one clip" in body["error"].lower()
+
+
+def test_jobs_reject_reversed_in_and_out(api, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True})
+    status, body = post(
+        f"{api}/api/jobs",
+        {
+            "clips": [{
+                "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                "format": "mp4",
+                "quality": "480",
+                "folder": str(tmp_path),
+                "parts": [{"name": "backwards", "start": "0:12", "end": "0:08"}],
+            }]
+        },
+    )
+    assert status == 400
+    assert "before it starts" in body["error"]
+
+
+def test_jobs_reject_when_busy(api, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True})
+    with server.lock:
+        server.busy = True
+    status, body = post(
+        f"{api}/api/jobs",
+        {
+            "clips": [{
+                "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                "format": "mp4",
+                "quality": "480",
+                "folder": str(tmp_path),
+            }]
+        },
+    )
+    assert status == 409
+    assert "already running" in body["error"]
+
+
+def test_jobs_reject_missing_ffmpeg(api, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": False, "ffprobe": True})
+    status, body = post(
+        f"{api}/api/jobs",
+        {
+            "clips": [{
+                "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                "format": "mp4",
+                "quality": "480",
+                "folder": str(tmp_path),
+            }]
+        },
+    )
+    assert status == 400
+    assert "ffmpeg" in body["error"]
+
+
+def test_exists_reports_missing_file(api, tmp_path):
+    status, body = post(
+        f"{api}/api/exists",
+        {"folder": str(tmp_path), "name": "missing", "format": "mp4"},
+    )
+    assert status == 200
+    assert body["exists"] is False
+
+
+def test_exists_reports_present_file(api, tmp_path):
+    (tmp_path / "taken.mp4").write_bytes(b"x")
+    status, body = post(
+        f"{api}/api/exists",
+        {"folder": str(tmp_path), "name": "taken", "format": "mp4"},
+    )
+    assert status == 200
+    assert body["exists"] is True
+
+
+def test_jobs_reject_duplicate_name(api, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True})
+    (tmp_path / "taken.mp4").write_bytes(b"x")
+    status, body = post(
+        f"{api}/api/jobs",
+        {
+            "clips": [{
+                "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                "format": "mp4",
+                "quality": "480",
+                "folder": str(tmp_path),
+                "name_conflict": "stop",
+                "parts": [{"name": "taken", "start": "0:00", "end": "+2"}],
+            }]
+        },
+    )
+    assert status == 409
+    assert "already in the folder" in body["error"]
+
+
+def test_jobs_reject_bad_url(api, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True})
+    status, body = post(
+        f"{api}/api/jobs",
+        {"clips": [{"url": "not-a-link", "format": "mp4", "quality": "1080", "folder": str(tmp_path)}]},
+    )
+    assert status == 400
+    assert "https://" in body["error"]
