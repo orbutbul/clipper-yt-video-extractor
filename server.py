@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +59,7 @@ def quality_allowed(kind: str, quality: str) -> bool:
 MAX_CLIPS = 40
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HIDDEN_BIN = ROOT / "hidden-bin"
+PID_FILE = ROOT / "host" / "server.pid"
 YT_DLP = [sys.executable, "-m", "yt_dlp"]
 YT_DLP_FLAGS = [
     "--no-update",
@@ -429,6 +432,7 @@ def download_source(url: str, kind: str, quality: str, work: Path, job: dict) ->
     for index, extra in enumerate(attempts):
         if index:
             remember(job, "YouTube blocked that stream. Trying another way…")
+            time.sleep(1.5)
             clear_ytdlp_cache()
             for leftover in work.iterdir():
                 if leftover.is_file():
@@ -845,10 +849,17 @@ def main() -> None:
         print(f"Clipper is open at {url}")
         webbrowser.open(url)
     try:
+        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+    atexit.register(lambda: PID_FILE.unlink(missing_ok=True))
+    try:
         server.serve_forever()
     except KeyboardInterrupt:
         if not standby:
             print("\nStopped.")
+    finally:
+        PID_FILE.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

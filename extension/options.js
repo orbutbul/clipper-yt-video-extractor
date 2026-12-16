@@ -82,7 +82,7 @@ async function controlServer(action) {
   try {
     const result = await Promise.race([
       ext.runtime.sendMessage({ type: "server", action }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("The helper didn't answer. Run scripts\\build-native-host.ps1, then reload Clipper.")), 16000)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("The helper didn't answer. Run scripts\\build-native-host.ps1, then reload Clipper.")), 45000)),
     ]);
     if (result?.error) setStatus(result.error, "error");
     else setStatus(result?.running ? "Server on." : "Server off.", result?.running ? "ok" : "");

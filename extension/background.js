@@ -31,9 +31,10 @@ function withTimeout(promise, ms, message) {
 }
 
 async function nativeHost(action) {
+  const ms = action === "refresh" || action === "off" || action === "ensure" ? 40000 : 12000;
   return withTimeout(
     ext.runtime.sendNativeMessage("com.clipper.host", { action }),
-    15000,
+    ms,
     "The Clipper helper didn't answer. Run scripts\\build-native-host.ps1 in this repo, then reload the add-on.",
   );
 }
@@ -150,8 +151,8 @@ async function pollJob(id) {
   }
 }
 
-async function saveClip(clip) {
-  await ext.storage.local.set({ saveStatus: "Saving…", saveKind: "" });
+async function saveClip(clip, attempt = 0) {
+  await ext.storage.local.set({ saveStatus: attempt ? "YouTube blocked that. Trying again…" : "Saving…", saveKind: "" });
   await ensureServer();
   const response = await fetch(`${SERVER}/api/jobs`, {
     method: "POST",
@@ -185,7 +186,13 @@ async function saveClip(clip) {
       folder: clip.folder,
     },
   });
-  return follow(payload.id);
+  const result = await follow(payload.id);
+  const failed = result?.error || "";
+  if (/403|Forbidden|refused the file/i.test(failed) && attempt < 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    return saveClip(clip, attempt + 1);
+  }
+  return result;
 }
 
 async function resume() {

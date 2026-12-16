@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HEALTH = "http://127.0.0.1:8765/api/health"
+PID_FILE = Path(__file__).resolve().parent / "server.pid"
 
 
 def read_message() -> dict | None:
@@ -72,21 +73,29 @@ def wait_until(check, seconds: float) -> bool:
     while time.time() < deadline:
         if check():
             return True
-        time.sleep(0.25)
+        time.sleep(0.2)
     return check()
 
 
 def listening_pids() -> list[int]:
+    pids: list[int] = []
+    try:
+        text = PID_FILE.read_text(encoding="utf-8").strip()
+        if text.isdigit():
+            pids.append(int(text))
+    except OSError:
+        pass
+    if pids:
+        return pids
     result = subprocess.run(
         ["netstat", "-ano", "-p", "tcp"],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=5,
+        timeout=3,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    pids: list[int] = []
     for line in result.stdout.splitlines():
         if ":8765" not in line or "LISTENING" not in line.upper():
             continue
@@ -105,10 +114,15 @@ def stop_server() -> None:
         subprocess.run(
             ["taskkill", "/PID", str(pid), "/F"],
             capture_output=True,
-            timeout=15,
+            timeout=8,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-    wait_until(lambda: not healthy(), 5)
+    wait_until(lambda: not healthy(), 3)
+    try:
+        PID_FILE.unlink(missing_ok=True)
+    except TypeError:
+        if PID_FILE.exists():
+            PID_FILE.unlink()
 
 
 def main() -> None:
@@ -129,12 +143,12 @@ def main() -> None:
             stop_server()
             if not healthy():
                 start_server()
-            running = wait_until(healthy, 8)
+            running = wait_until(healthy, 6)
             send_message({"ok": running, "running": running, "error": "" if running else "Clipper didn't start."})
             return
         if not healthy():
             start_server()
-            if not wait_until(healthy, 8):
+            if not wait_until(healthy, 6):
                 send_message({"ok": False, "running": False, "error": "Clipper didn't start. Double-click Open Clipper.bat once."})
                 return
         send_message({"ok": True, "running": True})

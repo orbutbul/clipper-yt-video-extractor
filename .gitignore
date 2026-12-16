@@ -14,6 +14,7 @@ host/server.log
 host/jobs.log
 host/firefox-startup.log
 host/last_folder.txt
+host/server.pid
 host/install-ok.txt
 host/ff-*/
 
