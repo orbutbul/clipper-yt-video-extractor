@@ -1,0 +1,8 @@
+# Runtime Python package. Install with:
+#   py -3 -m pip install -r requirements.txt
+#
+# Also required on PATH (not installed by pip):
+#   ffmpeg 8+   https://ffmpeg.org
+#   ffprobe     bundled with ffmpeg
+#   Node.js     used by yt-dlp as a YouTube JS runtime
+yt-dlp>=2026.8.19
