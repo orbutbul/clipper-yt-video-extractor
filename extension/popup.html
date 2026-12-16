@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Clipper</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <p class="eyebrow">Clipper <span id="version">1.6.2</span></p>
+    <h1 id="title">Open a YouTube video</h1>
+  </header>
+  <p id="marks">Press I for the start and O for the end.</p>
+  <label>Name<input id="name" type="text" placeholder="Uses the video title if empty"></label>
+  <div class="split">
+    <label>File
+      <select id="format">
+        <option value="mp4">MP4 video</option>
+        <option value="mp3">MP3 audio</option>
+      </select>
+    </label>
+    <label>Quality<select id="quality"></select></label>
+  </div>
+  <label>Save to folder
+    <div class="folder">
+      <input id="folder" type="text">
+      <button id="browse" type="button">Browse</button>
+    </div>
+  </label>
+  <div id="folder-suggestions" class="suggestions">
+    <p>Suggested</p>
+    <div id="folder-list"></div>
+  </div>
+  <p id="status"></p>
+  <div class="actions">
+    <button id="clear" type="button">Clear</button>
+    <button id="save" type="button">Save clip</button>
+  </div>
+  <div id="recent" class="history">
+    <p>Recent saves</p>
+    <ul id="recent-list"></ul>
+  </div>
+  <div class="server">
+    <p id="server-label">Server</p>
+    <div class="server-actions">
+      <button id="server-on" type="button">On</button>
+      <button id="server-off" type="button">Off</button>
+      <button id="server-refresh" type="button">Refresh</button>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
