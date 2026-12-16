@@ -20,13 +20,31 @@ async function serverUp() {
   }
 }
 
+function withTimeout(promise, ms, message) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise).finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    }),
+  ]);
+}
+
+async function nativeHost(action) {
+  return withTimeout(
+    ext.runtime.sendNativeMessage("com.clipper.host", { action }),
+    15000,
+    "The Clipper helper didn't answer. Run scripts\\build-native-host.ps1 in this repo, then reload the add-on.",
+  );
+}
+
 async function ensureServer() {
   if (await serverUp()) return;
   let reply;
   try {
-    reply = await ext.runtime.sendNativeMessage("com.clipper.host", { action: "ensure" });
-  } catch {
-    throw new Error("Reload Clipper in about:debugging, allow it to start programs, then try again.");
+    reply = await nativeHost("ensure");
+  } catch (error) {
+    throw new Error(error.message || "Reload Clipper in about:debugging, allow it to start programs, then try again.");
   }
   if (!reply?.ok) throw new Error(reply?.error || "Couldn't start Clipper.");
   const deadline = Date.now() + 8000;
@@ -58,6 +76,18 @@ async function recordSave(entry) {
   await ext.storage.local.set({ recentSaves: saves, recentFolders: folders });
 }
 
+async function fileExists({ folder, name, format }) {
+  await ensureServer();
+  const response = await fetch(`${SERVER}/api/exists`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ folder: folder || "", name: name || "", format: format || "mp4" }),
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || "Couldn't check that name.");
+  return payload;
+}
+
 async function browseFolder(folder) {
   await ensureServer();
   const response = await fetch(`${SERVER}/api/browse`, {
@@ -87,23 +117,34 @@ async function pollJob(id) {
     const job = await jobResponse.json().catch(() => ({}));
     if (!jobResponse.ok) {
       const message = job.error || "That download is no longer here.";
-      await ext.storage.local.set({ saveStatus: message, saveKind: "error" });
+      await ext.storage.local.set({ saveStatus: message, saveKind: "error", saveProgress: null, saveProgressText: "" });
       return { error: message };
     }
     const saved = job.clips?.[0];
     if (job.status === "running") {
-      await ext.storage.local.set({ saveStatus: saved?.message || "Saving…", saveKind: "" });
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await ext.storage.local.set({
+        saveStatus: job.progress_text || saved?.message || "Saving…",
+        saveKind: "",
+        saveProgress: job.progress ?? null,
+        saveProgressText: job.progress_text || saved?.message || "Saving…",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 400));
       continue;
     }
     if (saved?.state === "done") {
       const pending = (await ext.storage.local.get("pendingSave")).pendingSave;
-      if (pending) await recordSave(pending);
-      await ext.storage.local.set({ saveStatus: saved.message, saveKind: "ok", pendingSave: null });
+      if (pending) await recordSave({ ...pending, path: saved.path, folder: pending.folder });
+      await ext.storage.local.set({
+        saveStatus: saved.message,
+        saveKind: "ok",
+        pendingSave: null,
+        saveProgress: 100,
+        saveProgressText: saved.message,
+      });
       return { ok: true, message: saved.message };
     }
     const message = saved?.message || job.error || "The clip wasn't saved.";
-    await ext.storage.local.set({ saveStatus: message, saveKind: "error" });
+    await ext.storage.local.set({ saveStatus: message, saveKind: "error", saveProgress: null, saveProgressText: "" });
     return { ok: false, error: message };
   }
 }
@@ -120,6 +161,9 @@ async function saveClip(clip) {
         format: clip.format,
         quality: clip.quality,
         folder: clip.folder,
+        name_conflict: clip.name_conflict || "ask",
+        pad_before: clip.pad_before || 0,
+        pad_after: clip.pad_after || 0,
         parts: [{ name: clip.name, start: clip.start, end: clip.end }],
       }],
     }),
@@ -158,6 +202,9 @@ ext.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === "browse") {
     return browseFolder(message.folder).catch((error) => ({ error: failureText(error) }));
   }
+  if (message?.type === "exists") {
+    return fileExists(message).catch((error) => ({ error: failureText(error) }));
+  }
   if (message?.type === "save") {
     return saveClip(message.clip).catch(async (error) => {
       const text = failureText(error);
@@ -175,9 +222,9 @@ async function serverControl(action) {
   if (action === "status") return { ok: true, running: await serverUp() };
   let reply;
   try {
-    reply = await ext.runtime.sendNativeMessage("com.clipper.host", { action });
-  } catch {
-    return { ok: false, error: "Reload Clipper in about:debugging, allow it to start programs, then try again." };
+    reply = await nativeHost(action === "on" ? "ensure" : action);
+  } catch (error) {
+    return { ok: false, error: error.message || "Reload Clipper in about:debugging, allow it to start programs, then try again." };
   }
   if (!reply?.ok) {
     return { ok: false, running: !!reply?.running, error: reply?.error || "Couldn't change the server." };

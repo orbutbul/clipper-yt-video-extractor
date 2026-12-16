@@ -1,65 +1,53 @@
 const ext = globalThis.browser ?? globalThis.chrome;
 
-const QUALITY = {
-  mp4: [["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["best", "Best available"]],
-  mp3: [["320", "320 kbps"], ["192", "192 kbps"], ["128", "128 kbps"]],
-};
-
-const SERVER = "http://127.0.0.1:8765";
-
-const PRESETS = {
-  mp4: "C:\\Users\\Or\\Downloads\\Clips",
-  mp3: "C:\\Users\\Or\\Downloads\\Music",
-};
-
 const titleEl = document.querySelector("#title");
 const marksEl = document.querySelector("#marks");
 const nameEl = document.querySelector("#name");
-const formatEl = document.querySelector("#format");
-const qualityEl = document.querySelector("#quality");
-const folderEl = document.querySelector("#folder");
 const statusEl = document.querySelector("#status");
+const defaultsEl = document.querySelector("#defaults");
 const saveButton = document.querySelector("#save");
 const clearButton = document.querySelector("#clear");
-const browseButton = document.querySelector("#browse");
-const serverLabel = document.querySelector("#server-label");
-const serverOn = document.querySelector("#server-on");
-const serverOff = document.querySelector("#server-off");
-const serverRefresh = document.querySelector("#server-refresh");
-const folderList = document.querySelector("#folder-list");
-const folderSuggestions = document.querySelector("#folder-suggestions");
+const settingsButton = document.querySelector("#settings");
 const recentBox = document.querySelector("#recent");
 const recentList = document.querySelector("#recent-list");
+const progressBox = document.querySelector("#progress");
+const progressBar = document.querySelector("#progress-bar");
+const progressLabel = document.querySelector("#progress-label");
+const serverDot = document.querySelector("#server-dot");
 
 let current = null;
 let tabId = null;
-
-function formatTime(seconds) {
-  if (seconds == null || !Number.isFinite(seconds)) return "";
-  const rounded = Math.round(Math.max(0, seconds) * 10) / 10;
-  const hours = Math.floor(rounded / 3600);
-  const minutes = Math.floor((rounded % 3600) / 60);
-  const secs = Math.round((rounded - hours * 3600 - minutes * 60) * 10) / 10;
-  const secText = Number.isInteger(secs) ? String(secs).padStart(2, "0") : secs.toFixed(1).padStart(4, "0");
-  if (hours) return `${hours}:${String(minutes).padStart(2, "0")}:${secText}`;
-  return `${minutes}:${secText}`;
-}
-
-function fillQuality(preferred) {
-  const options = QUALITY[formatEl.value];
-  qualityEl.replaceChildren();
-  for (const [value, label] of options) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = label;
-    qualityEl.append(option);
-  }
-  if (options.some(([value]) => value === preferred)) qualityEl.value = preferred;
-}
+let saveDefaults = {
+  format: "mp4",
+  quality: "1080",
+  folder: CLIPPER_PRESETS.mp4,
+  padBefore: 0,
+  padAfter: 0,
+  nameConflict: "ask",
+};
 
 function setStatus(text, kind) {
   statusEl.textContent = text || "";
   statusEl.className = kind || "";
+}
+
+function paintDefaults() {
+  const kind = CLIPPER_FORMAT_LABELS[saveDefaults.format] || saveDefaults.format;
+  const quality = qualityLabel(saveDefaults.format, saveDefaults.quality);
+  const folder = shortFolder(saveDefaults.folder);
+  const pads = [];
+  if (saveDefaults.padBefore) pads.push(`-${saveDefaults.padBefore}s`);
+  if (saveDefaults.padAfter) pads.push(`+${saveDefaults.padAfter}s`);
+  defaultsEl.textContent = `${kind}, ${quality} → ${folder}${pads.length ? ` (${pads.join(" / ")})` : ""}`;
+}
+
+function paintProgress(percent, text) {
+  const show = percent != null && Number.isFinite(Number(percent));
+  progressBox.hidden = !show && !text;
+  if (!show && !text) return;
+  const value = show ? Math.max(0, Math.min(100, Number(percent))) : 0;
+  progressBar.style.width = `${value}%`;
+  progressLabel.textContent = text || (show ? `${Math.round(value)}%` : "");
 }
 
 function render(state) {
@@ -77,8 +65,8 @@ function render(state) {
   else if (start) marksEl.textContent = `In ${start}. Press O for the end.`;
   else if (end) marksEl.textContent = `Out ${end}. Press I for the start.`;
   else marksEl.textContent = "Hover the timeline, then press I or O. Off the timeline, they use the current time.";
-  saveButton.disabled = state.inTime == null || state.outTime == null || state.outTime <= state.inTime;
-  if (state.inTime != null && state.outTime != null && state.outTime <= state.inTime) {
+  saveButton.disabled = !clipSaveAllowed(state.inTime, state.outTime);
+  if (state.inTime != null && state.outTime != null && !clipSaveAllowed(state.inTime, state.outTime)) {
     setStatus("The end has to come after the start.", "error");
   }
 }
@@ -107,32 +95,6 @@ async function loadState() {
   }
 }
 
-function shortFolder(path) {
-  const parts = String(path || "").split(/[/\\]/).filter(Boolean);
-  return parts.slice(-2).join("\\") || path;
-}
-
-function paintFolders(folders) {
-  const unique = [];
-  for (const path of [...(folders || []), PRESETS.mp4, PRESETS.mp3]) {
-    if (path && !unique.includes(path)) unique.push(path);
-  }
-  unique.splice(3);
-  folderList.replaceChildren();
-  folderSuggestions.hidden = false;
-  for (const path of unique) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.title = path;
-    button.textContent = shortFolder(path);
-    button.addEventListener("click", () => {
-      folderEl.value = path;
-      ext.storage.local.set({ folder: path, customFolder: path });
-    });
-    folderList.append(button);
-  }
-}
-
 function paintRecent(saves) {
   const items = (saves || []).slice(0, 3);
   recentList.replaceChildren();
@@ -156,47 +118,65 @@ function paintRecent(saves) {
     times.className = "clip-times";
     times.textContent = `${save.start || "?"} to ${save.end || "?"}`;
     row.append(name, video, times);
+    const dest = save.folder || save.path;
+    if (dest) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "clip-dest";
+      link.title = dest;
+      link.textContent = shortFolder(save.folder || dest);
+      link.addEventListener("click", async () => {
+        setStatus("Opening the folder menu…", "");
+        try {
+          const result = await ext.runtime.sendMessage({ type: "browse", folder: save.folder || saveDefaults.folder });
+          if (result?.error) throw new Error(result.error);
+          if (result?.path) {
+            saveDefaults.folder = result.path;
+            paintDefaults();
+            setStatus(`New save folder: ${shortFolder(result.path)}`, "ok");
+          } else {
+            setStatus("No folder was chosen.", "");
+          }
+        } catch (error) {
+          setStatus(error.message || "Couldn't open the folder menu.", "error");
+        }
+      });
+      row.append(link);
+    }
     recentList.append(row);
   }
 }
 
+function applyStored(stored) {
+  const format = stored.format || "mp4";
+  saveDefaults = {
+    format,
+    quality: stored.quality || defaultQuality(format),
+    folder: stored.customFolder || stored.folder || CLIPPER_PRESETS[format],
+    padBefore: Number(stored.padBefore) || 0,
+    padAfter: Number(stored.padAfter) || 0,
+    nameConflict: stored.nameConflict === "stop" ? "stop" : "ask",
+  };
+  paintDefaults();
+}
+
 ext.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  if (changes.folder?.newValue) folderEl.value = changes.folder.newValue;
   if (changes.clipName && document.activeElement !== nameEl) nameEl.value = changes.clipName.newValue || "";
   if (changes.saveStatus) setStatus(changes.saveStatus.newValue || "", changes.saveKind?.newValue || "");
-  if (changes.recentFolders) paintFolders(changes.recentFolders.newValue);
-  if (changes.recentSaves) paintRecent(changes.recentSaves.newValue);
-});
-
-formatEl.addEventListener("change", () => {
-  fillQuality(formatEl.value === "mp3" ? "192" : "1080");
-  const folder = folderEl.value.trim();
-  if (!folder || Object.values(PRESETS).includes(folder)) {
-    folderEl.value = PRESETS[formatEl.value];
-    ext.storage.local.set({ folder: folderEl.value, customFolder: "" });
+  if (changes.saveProgress || changes.saveProgressText) {
+    const percent = changes.saveProgress ? changes.saveProgress.newValue : null;
+    const text = changes.saveProgressText ? changes.saveProgressText.newValue : "";
+    paintProgress(percent, text);
   }
-  ext.storage.local.set({ format: formatEl.value, quality: qualityEl.value });
+  if (changes.recentSaves) paintRecent(changes.recentSaves.newValue);
+  if (changes.format || changes.quality || changes.folder || changes.customFolder || changes.padBefore || changes.padAfter || changes.nameConflict) {
+    ext.storage.local.get(["folder", "customFolder", "format", "quality", "padBefore", "padAfter", "nameConflict"]).then(applyStored);
+  }
 });
 
 nameEl.addEventListener("input", () => {
   ext.storage.local.set({ clipName: nameEl.value });
-});
-
-browseButton.addEventListener("click", async () => {
-  ext.storage.local.set({ clipName: nameEl.value });
-  browseButton.disabled = true;
-  setStatus("Opening the folder menu…", "");
-  try {
-    const result = await ext.runtime.sendMessage({ type: "browse", folder: folderEl.value });
-    if (result?.error) throw new Error(result.error);
-    if (result?.path) folderEl.value = result.path;
-    setStatus(result?.path ? "" : "No folder was chosen.", "");
-  } catch (error) {
-    setStatus(error.message || "Couldn't open the folder menu.", "error");
-  } finally {
-    browseButton.disabled = false;
-  }
 });
 
 clearButton.addEventListener("click", async () => {
@@ -206,104 +186,96 @@ clearButton.addEventListener("click", async () => {
   setStatus("Marks cleared.", "");
 });
 
+async function resolveClipName(name) {
+  if (!name) return name;
+  const result = await ext.runtime.sendMessage({
+    type: "exists",
+    folder: saveDefaults.folder,
+    name,
+    format: saveDefaults.format,
+  });
+  if (result?.error) throw new Error(result.error);
+  if (!result?.exists) return name;
+  if (saveDefaults.nameConflict === "stop") {
+    throw new Error(`${name} is already in that folder. Change the name or the folder in Settings.`);
+  }
+  const next = window.prompt(`“${name}” is already in that folder. Type a new name, or cancel.`, `${name} 2`);
+  if (!next || !next.trim()) throw new Error("Save cancelled.");
+  return resolveClipName(next.trim());
+}
+
 saveButton.addEventListener("click", async () => {
   if (!current?.url || current.inTime == null || current.outTime == null) return;
   saveButton.disabled = true;
   setStatus("Saving…", "");
+  paintProgress(0, "Starting…");
   try {
+    const name = await resolveClipName(nameEl.value.trim());
+    const padded = applyPadding(current.inTime, current.outTime, saveDefaults.padBefore, saveDefaults.padAfter);
     const result = await ext.runtime.sendMessage({
       type: "save",
       clip: {
         url: current.url,
-        format: formatEl.value,
-        quality: qualityEl.value,
-        folder: folderEl.value.trim(),
-        name: nameEl.value.trim(),
+        format: saveDefaults.format,
+        quality: saveDefaults.quality,
+        folder: saveDefaults.folder,
+        name,
         videoTitle: current.title || "",
-        start: formatTime(current.inTime),
-        end: formatTime(current.outTime),
+        start: formatTime(padded.start),
+        end: formatTime(padded.end),
+        pad_before: 0,
+        pad_after: 0,
+        name_conflict: saveDefaults.nameConflict,
       },
     });
     if (result?.error) setStatus(result.error, "error");
     else if (result?.message) {
       setStatus(result.message, "ok");
+      paintProgress(null, "");
       nameEl.value = "";
       ext.storage.local.set({ clipName: "" });
     }
   } catch (error) {
     setStatus(error.message || "The clip wasn't saved.", "error");
+    paintProgress(null, "");
   } finally {
     saveButton.disabled = false;
   }
 });
 
+settingsButton.addEventListener("click", () => {
+  if (ext.runtime.openOptionsPage) {
+    ext.runtime.openOptionsPage();
+    return;
+  }
+  window.open(ext.runtime.getURL("options.html"));
+});
+
+async function refreshServerDot() {
+  paintServerDot(serverDot, await probeClipperServer());
+}
+
 async function restoreSettings() {
-  let serverDown = false;
   try {
-    const health = await fetch(`${SERVER}/api/health`);
+    const health = await fetch(`${CLIPPER_SERVER}/api/health`, { signal: AbortSignal.timeout(700) });
+    paintServerDot(serverDot, health.ok);
     if (health.ok) {
       const body = await health.json();
-      if (body.presets) {
-        PRESETS.mp4 = body.presets.mp4;
-        PRESETS.mp3 = body.presets.mp3;
-      }
+      if (body.presets) Object.assign(CLIPPER_PRESETS, body.presets);
     }
   } catch {
-    serverDown = true;
+    paintServerDot(serverDot, false);
   }
-  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "saveStatus", "saveKind", "jobId", "recentSaves", "recentFolders", "clipName"]);
-  formatEl.value = stored.format || "mp4";
-  fillQuality(stored.quality || (formatEl.value === "mp3" ? "192" : "1080"));
-  folderEl.value = stored.customFolder || stored.folder || PRESETS[formatEl.value];
+  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "saveStatus", "saveKind", "jobId", "recentSaves", "clipName", "padBefore", "padAfter", "nameConflict", "saveProgress", "saveProgressText"]);
+  applyStored(stored);
   nameEl.value = stored.clipName || "";
-  paintFolders(stored.recentFolders);
   paintRecent(stored.recentSaves);
+  paintProgress(stored.saveProgress, stored.saveProgressText);
   if (stored.saveStatus) setStatus(stored.saveStatus, stored.saveKind || "");
-  else if (serverDown) setStatus("Clipper starts when you choose a folder or save.", "");
   if (stored.jobId && stored.saveKind !== "ok" && stored.saveKind !== "error") {
     ext.runtime.sendMessage({ type: "resume" }).catch(() => {});
   }
-  paintServer(!serverDown);
 }
-
-function paintServer(running) {
-  serverLabel.textContent = running ? "Server on" : "Server off";
-  serverOn.classList.toggle("active", running);
-  serverOff.classList.toggle("active", !running);
-}
-
-async function probeServer() {
-  try {
-    const health = await fetch(`${SERVER}/api/health`, { signal: AbortSignal.timeout(700) });
-    return health.ok;
-  } catch {
-    return false;
-  }
-}
-
-async function controlServer(action) {
-  serverOn.disabled = true;
-  serverOff.disabled = true;
-  serverRefresh.disabled = true;
-  if (action === "refresh") serverLabel.textContent = "Restarting server…";
-  if (action === "on") serverLabel.textContent = "Starting server…";
-  if (action === "off") serverLabel.textContent = "Stopping server…";
-  try {
-    const result = await ext.runtime.sendMessage({ type: "server", action });
-    if (result?.error) setStatus(result.error, "error");
-    paintServer(await probeServer());
-  } catch (error) {
-    setStatus(error.message || "Couldn't change the server.", "error");
-    paintServer(await probeServer());
-  } finally {
-    serverOn.disabled = false;
-    serverOff.disabled = false;
-    serverRefresh.disabled = false;
-  }
-}
-
-serverOn.addEventListener("click", () => controlServer("on"));
-serverOff.addEventListener("click", () => controlServer("off"));
-serverRefresh.addEventListener("click", () => controlServer("refresh"));
 
 restoreSettings().then(loadState);
+setInterval(refreshServerDot, 2000);

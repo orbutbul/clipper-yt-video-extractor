@@ -7,29 +7,21 @@
 </head>
 <body>
   <header>
-    <p class="eyebrow">Clipper <span id="version">1.6.2</span></p>
+    <p class="eyebrow">
+      <span>Clipper <span id="version">1.8.0</span></span>
+      <span class="server-chip" title="Local Clipper server">
+        Server
+        <span id="server-dot" class="dot off" aria-label="off"></span>
+      </span>
+    </p>
     <h1 id="title">Open a YouTube video</h1>
   </header>
   <p id="marks">Press I for the start and O for the end.</p>
   <label>Name<input id="name" type="text" placeholder="Uses the video title if empty"></label>
-  <div class="split">
-    <label>File
-      <select id="format">
-        <option value="mp4">MP4 video</option>
-        <option value="mp3">MP3 audio</option>
-      </select>
-    </label>
-    <label>Quality<select id="quality"></select></label>
-  </div>
-  <label>Save to folder
-    <div class="folder">
-      <input id="folder" type="text">
-      <button id="browse" type="button">Browse</button>
-    </div>
-  </label>
-  <div id="folder-suggestions" class="suggestions">
-    <p>Suggested</p>
-    <div id="folder-list"></div>
+  <p id="defaults" class="defaults"></p>
+  <div id="progress" class="progress" hidden>
+    <div class="progress-track"><div id="progress-bar"></div></div>
+    <p id="progress-label"></p>
   </div>
   <p id="status"></p>
   <div class="actions">
@@ -40,14 +32,11 @@
     <p>Recent saves</p>
     <ul id="recent-list"></ul>
   </div>
-  <div class="server">
-    <p id="server-label">Server</p>
-    <div class="server-actions">
-      <button id="server-on" type="button">On</button>
-      <button id="server-off" type="button">Off</button>
-      <button id="server-refresh" type="button">Refresh</button>
-    </div>
+  <div class="footer">
+    <button id="settings" type="button">Settings</button>
   </div>
+  <script src="clip-logic.js"></script>
+  <script src="theme.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

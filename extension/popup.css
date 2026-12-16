@@ -29,6 +29,69 @@ body {
   letter-spacing: 0.14em;
   text-transform: uppercase;
   font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.server-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent);
+}
+
+.dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent);
+}
+
+.progress {
+  margin: 0 0 10px;
+}
+
+.progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+#progress-bar {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+}
+
+#progress-label {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.clip-dest {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  text-align: left;
 }
 
 #version { letter-spacing: 0; }
@@ -63,12 +126,6 @@ input, select {
 
 input:focus, select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 
-.split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-
-.folder { display: flex; gap: 8px; }
-
-.folder input { flex: 1; }
-
 button {
   border: 0;
   border-radius: 999px;
@@ -76,10 +133,16 @@ button {
   cursor: pointer;
 }
 
-#browse, #clear {
+#clear, #settings {
   background: transparent;
   color: var(--ink);
   border: 1px solid var(--line);
+}
+
+.defaults {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 #save {
@@ -92,30 +155,14 @@ button:disabled { opacity: 0.5; cursor: wait; }
 
 .actions { display: flex; justify-content: space-between; gap: 8px; }
 
-.suggestions, .history {
-  margin: 0 0 12px;
+.history {
+  margin: 12px 0;
 }
 
-.suggestions p, .history p {
+.history p {
   margin: 0 0 6px;
   color: var(--muted);
   font-size: 12px;
-}
-
-#folder-list { display: flex; flex-direction: column; gap: 6px; }
-
-#folder-list button {
-  width: 100%;
-  text-align: left;
-  border-radius: 8px;
-  padding: 7px 10px;
-  background: var(--field);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .history ul {
@@ -138,25 +185,13 @@ button:disabled { opacity: 0.5; cursor: wait; }
 .history .clip-video { color: var(--muted); font-size: 12px; }
 .history .clip-times { color: var(--accent); font-size: 12px; margin-top: 2px; }
 
-.server {
-  margin-top: 14px;
+.footer {
+  margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 
-#server-label { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
-
-.server-actions { display: flex; gap: 8px; }
-
-.server-actions button {
-  flex: 1;
-  background: transparent;
-  color: var(--ink);
-  border: 1px solid var(--line);
-}
-
-#server-on.active { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-#server-off.active { color: var(--danger); border-color: var(--danger); }
+#settings { width: 100%; }
 
 #status { min-height: 1.3em; margin: 0 0 10px; color: var(--muted); }
 #status.error { color: var(--danger); }

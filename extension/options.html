@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Clipper settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">
+        <span>Clipper <span id="version">1.8.0</span></span>
+        <span class="server-chip" title="Local Clipper server">
+          Server
+          <span id="server-dot" class="dot off" aria-label="off"></span>
+        </span>
+      </p>
+      <h1>Settings</h1>
+      <p class="lede">These are the defaults used when you save from the toolbar. You can still change a clip’s name in the popup.</p>
+    </header>
+
+    <section>
+      <h2>Save as</h2>
+      <div class="split">
+        <label>File
+          <select id="format">
+            <option value="mp4">MP4 video</option>
+            <option value="mov">MOV video</option>
+            <option value="mp3">MP3 audio</option>
+            <option value="wav">WAV audio</option>
+          </select>
+        </label>
+        <label>Quality
+          <select id="quality"></select>
+        </label>
+      </div>
+    </section>
+
+    <section>
+      <h2>Folder</h2>
+      <label>Save to folder
+        <div class="folder">
+          <input id="folder" type="text" spellcheck="false">
+          <button id="browse" type="button">Browse</button>
+        </div>
+      </label>
+      <div id="folder-suggestions" class="suggestions">
+        <p>Suggested</p>
+        <div id="folder-list"></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Clip padding</h2>
+      <p class="hint tight">Added around the I and O marks when you save. 0 keeps the exact range.</p>
+      <div class="split">
+        <label>Before in (seconds)
+          <input id="pad-before" type="number" min="0" max="60" step="0.1" value="0">
+        </label>
+        <label>After out (seconds)
+          <input id="pad-after" type="number" min="0" max="60" step="0.1" value="0">
+        </label>
+      </div>
+    </section>
+
+    <section>
+      <h2>Same file name</h2>
+      <label>If that name already exists in the folder
+        <select id="name-conflict">
+          <option value="ask">Ask for a new name</option>
+          <option value="stop">Stop and alert</option>
+        </select>
+      </label>
+    </section>
+
+    <section>
+      <h2>Server</h2>
+      <p id="server-label">Checking…</p>
+      <div class="server-actions">
+        <button id="server-on" type="button">On</button>
+        <button id="server-off" type="button">Off</button>
+        <button id="server-refresh" type="button">Refresh</button>
+      </div>
+      <p class="hint">The local Clipper server at 127.0.0.1:8765 does the download and cut. The add-on can start and stop it.</p>
+    </section>
+
+    <section>
+      <h2>On YouTube</h2>
+      <ul class="keys">
+        <li><kbd>I</kbd> mark the in point (hover the timeline, or use the current time)</li>
+        <li><kbd>O</kbd> mark the out point</li>
+        <li>Open the toolbar icon to name the clip and save</li>
+      </ul>
+    </section>
+
+    <p id="status"></p>
+  </main>
+  <script src="clip-logic.js"></script>
+  <script src="theme.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

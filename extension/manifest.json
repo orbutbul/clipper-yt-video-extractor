@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Clipper",
-  "version": "1.6.2",
+  "version": "1.8.0",
   "description": "Mark a start and end on a YouTube video, then save that clip with Clipper.",
   "permissions": ["storage", "tabs", "nativeMessaging"],
   "host_permissions": [
@@ -20,6 +20,10 @@
   "background": {
     "scripts": ["background.js"],
     "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   },
   "action": {
     "default_title": "Clipper",
@@ -44,7 +48,7 @@
         "https://youtube.com/*",
         "https://m.youtube.com/*"
       ],
-      "js": ["content.js"],
+      "js": ["clip-logic.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }

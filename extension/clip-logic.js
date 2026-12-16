@@ -1,0 +1,111 @@
+function chosenMarkTime(pointer, currentTime) {
+  if (pointer && pointer.over && pointer.time != null && Number.isFinite(pointer.time)) {
+    return pointer.time;
+  }
+  return currentTime;
+}
+
+function clipSaveAllowed(inTime, outTime) {
+  return inTime != null && outTime != null && Number.isFinite(inTime) && Number.isFinite(outTime) && outTime > inTime;
+}
+
+function youtubeVideoId(href) {
+  try {
+    const url = new URL(href);
+    if (url.pathname.startsWith("/shorts/")) {
+      const parts = url.pathname.split("/").filter(Boolean);
+      return parts[1] || "";
+    }
+    return url.searchParams.get("v") || "";
+  } catch {
+    return "";
+  }
+}
+
+function defaultQuality(format) {
+  if (format === "mp3") return "192";
+  if (format === "wav") return "44100";
+  return "1080";
+}
+
+const CLIPPER_SERVER = "http://127.0.0.1:8765";
+
+const CLIPPER_QUALITY = {
+  mp4: [["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["best", "Best available"]],
+  mov: [["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["best", "Best available"]],
+  mp3: [["320", "320 kbps"], ["192", "192 kbps"], ["128", "128 kbps"]],
+  wav: [["48000", "48 kHz"], ["44100", "44.1 kHz"], ["16000", "16 kHz"]],
+};
+
+const CLIPPER_PRESETS = {
+  mp4: "C:\\Users\\Or\\Downloads\\Clips",
+  mov: "C:\\Users\\Or\\Downloads\\Clips",
+  mp3: "C:\\Users\\Or\\Downloads\\Music",
+  wav: "C:\\Users\\Or\\Downloads\\Music",
+};
+
+const CLIPPER_FORMAT_LABELS = {
+  mp4: "MP4 video",
+  mov: "MOV video",
+  mp3: "MP3 audio",
+  wav: "WAV audio",
+};
+
+function fillQualitySelect(select, format, preferred) {
+  const options = CLIPPER_QUALITY[format] || CLIPPER_QUALITY.mp4;
+  select.replaceChildren();
+  for (const [value, label] of options) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    select.append(option);
+  }
+  if (options.some(([value]) => value === preferred)) select.value = preferred;
+}
+
+function qualityLabel(format, quality) {
+  const match = (CLIPPER_QUALITY[format] || []).find(([value]) => value === quality);
+  return match ? match[1] : quality;
+}
+
+function shortFolder(path) {
+  const parts = String(path || "").split(/[/\\]/).filter(Boolean);
+  return parts.slice(-2).join("\\") || path;
+}
+
+function formatTime(seconds) {
+  if (seconds == null || !Number.isFinite(seconds)) return "";
+  const rounded = Math.round(Math.max(0, seconds) * 10) / 10;
+  const hours = Math.floor(rounded / 3600);
+  const minutes = Math.floor((rounded % 3600) / 60);
+  const secs = Math.round((rounded - hours * 3600 - minutes * 60) * 10) / 10;
+  const secText = Number.isInteger(secs) ? String(secs).padStart(2, "0") : secs.toFixed(1).padStart(4, "0");
+  if (hours) return `${hours}:${String(minutes).padStart(2, "0")}:${secText}`;
+  return `${minutes}:${secText}`;
+}
+
+function applyPadding(startSeconds, endSeconds, padBefore, padAfter) {
+  const pre = Math.max(0, Number(padBefore) || 0);
+  const post = Math.max(0, Number(padAfter) || 0);
+  const start = startSeconds == null ? null : Math.max(0, startSeconds - pre);
+  const end = endSeconds == null ? null : endSeconds + post;
+  return { start, end };
+}
+
+function paintServerDot(dot, running) {
+  if (!dot) return;
+  dot.classList.toggle("on", !!running);
+  dot.classList.toggle("off", !running);
+  dot.setAttribute("aria-label", running ? "on" : "off");
+  const label = dot.closest(".server-chip")?.querySelector(".server-chip-state");
+  if (label) label.textContent = running ? "on" : "off";
+}
+
+async function probeClipperServer() {
+  try {
+    const health = await fetch(`${CLIPPER_SERVER}/api/health`, { signal: AbortSignal.timeout(700) });
+    return health.ok;
+  } catch {
+    return false;
+  }
+}

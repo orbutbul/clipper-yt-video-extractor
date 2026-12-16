@@ -7,11 +7,7 @@ let pointer = { over: false, time: null };
 let toastTimer = 0;
 
 function videoIdFromLocation() {
-  const url = new URL(location.href);
-  if (url.pathname.startsWith("/shorts/")) {
-    return url.pathname.split("/")[2] || "";
-  }
-  return url.searchParams.get("v") || "";
+  return youtubeVideoId(location.href);
 }
 
 function watchUrl(id) {
@@ -145,7 +141,7 @@ function mark(kind) {
     showToast("Wait until the video is playing");
     return;
   }
-  const time = pointer.over && pointer.time != null ? pointer.time : video.currentTime;
+  const time = chosenMarkTime(pointer, video.currentTime);
   if (!Number.isFinite(time)) return;
   if (kind === "in") inTime = time;
   else outTime = time;
