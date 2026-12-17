@@ -16,6 +16,7 @@ const progressBox = document.querySelector("#progress");
 const progressBar = document.querySelector("#progress-bar");
 const progressLabel = document.querySelector("#progress-label");
 const serverDot = document.querySelector("#server-dot");
+const serverRefresh = document.querySelector("#server-refresh");
 
 let current = null;
 let tabId = null;
@@ -284,6 +285,25 @@ saveButton.addEventListener("click", async () => {
   }
 });
 
+serverRefresh.addEventListener("click", async () => {
+  serverRefresh.disabled = true;
+  setStatus("Stopping the download…", "");
+  try {
+    const result = await ext.runtime.sendMessage({ type: "server", action: "refresh" });
+    const up = await probeClipperServer();
+    paintServerDot(serverDot, up);
+    if (result?.error && !up) setStatus(result.error, "error");
+    else setStatus(up ? "Ready." : "Reload the add-on, then try Refresh again.", up ? "ok" : "error");
+  } catch (error) {
+    const up = await probeClipperServer();
+    paintServerDot(serverDot, up);
+    if (up) setStatus("Ready.", "ok");
+    else setStatus(error.message || "Reload the add-on, then try again.", "error");
+  } finally {
+    serverRefresh.disabled = false;
+  }
+});
+
 settingsButton.addEventListener("click", () => {
   if (ext.runtime.openOptionsPage) {
     ext.runtime.openOptionsPage();
@@ -297,16 +317,7 @@ async function refreshServerDot() {
 }
 
 async function restoreSettings() {
-  try {
-    const health = await fetch(`${CLIPPER_SERVER}/api/health`, { signal: AbortSignal.timeout(700) });
-    paintServerDot(serverDot, health.ok);
-    if (health.ok) {
-      const body = await health.json();
-      if (body.presets) Object.assign(CLIPPER_PRESETS, body.presets);
-    }
-  } catch {
-    paintServerDot(serverDot, false);
-  }
+  paintServerDot(serverDot, await probeClipperServer());
   const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "downloadMode", "saveStatus", "saveKind", "jobId", "recentSaves", "clipName", "padBefore", "padAfter", "nameConflict", "saveProgress", "saveProgressText"]);
   if (stored.format && stored.format !== "mp4") stored.format = "mp4";
   applyStored(stored);
@@ -319,22 +330,5 @@ async function restoreSettings() {
   }
 }
 
-async function watchRunningJob() {
-  const stored = await ext.storage.local.get(["jobId", "saveKind"]);
-  if (!stored.jobId || stored.saveKind === "ok" || stored.saveKind === "error") return;
-  try {
-    const response = await fetch(`${CLIPPER_SERVER}/api/jobs/${stored.jobId}`, { signal: AbortSignal.timeout(800) });
-    if (!response.ok) return;
-    const job = await response.json();
-    if (job.status !== "running") return;
-    const text = job.progress_text || job.clips?.[0]?.message || "Downloading…";
-    paintProgress(job.progress ?? 0, text);
-    setStatus(text, "");
-  } catch {
-    /* server may be restarting */
-  }
-}
-
 restoreSettings().then(loadState);
 setInterval(refreshServerDot, 2000);
-setInterval(watchRunningJob, 400);

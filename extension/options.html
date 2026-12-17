@@ -10,8 +10,8 @@
     <header>
       <p class="eyebrow">
         <span>Clipper <span id="version">1.8.0</span></span>
-        <span class="server-chip" title="Local Clipper server">
-          Server
+        <span class="server-chip" title="Clipper helper">
+          Helper
           <span id="server-dot" class="dot off" aria-label="off"></span>
         </span>
       </p>
@@ -75,14 +75,14 @@
     </section>
 
     <section>
-      <h2>Server</h2>
+      <h2>Helper</h2>
       <p id="server-label">Checking…</p>
       <div class="server-actions">
         <button id="server-on" type="button">On</button>
         <button id="server-off" type="button">Off</button>
         <button id="server-refresh" type="button">Refresh</button>
       </div>
-      <p class="hint">Off stops the local server. Refresh stops it and starts a new one. Closing Firefox also stops it. The toolbar menu does not.</p>
+      <p class="hint">The add-on talks to a small Python helper, not a background web server. On checks that helper. Off and Refresh stop a download in progress. Closing Firefox also stops a download.</p>
     </section>
 
     <section>

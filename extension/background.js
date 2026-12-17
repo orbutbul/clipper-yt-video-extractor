@@ -1,5 +1,4 @@
 const ext = globalThis.browser ?? globalThis.chrome;
-const SERVER = "http://127.0.0.1:8765";
 
 function updateBadge(message, sender) {
   if (!sender.tab) return;
@@ -9,15 +8,6 @@ function updateBadge(message, sender) {
   else if (message.outTime != null) text = "O";
   ext.action.setBadgeText({ text, tabId: sender.tab.id });
   ext.action.setBadgeBackgroundColor({ color: "#5c4a32", tabId: sender.tab.id });
-}
-
-async function serverUp() {
-  try {
-    const health = await fetch(`${SERVER}/api/health`, { signal: AbortSignal.timeout(700) });
-    return health.ok;
-  } catch {
-    return false;
-  }
 }
 
 function withTimeout(promise, ms, message) {
@@ -32,13 +22,18 @@ function withTimeout(promise, ms, message) {
 
 let nativeQueue = Promise.resolve();
 
-async function nativeHost(action) {
-  const ms = 8000;
+function nativeTimeout(action) {
+  if (action === "browse") return 120000;
+  if (action === "save" || action === "off" || action === "refresh") return 20000;
+  return 8000;
+}
+
+async function nativeHost(action, extra = {}) {
   const run = () =>
     withTimeout(
-      ext.runtime.sendNativeMessage("com.clipper.host", { action }),
-      ms,
-      "The Clipper helper didn't answer. Reload the add-on, then try On or Refresh again.",
+      ext.runtime.sendNativeMessage("com.clipper.host", { action, ...extra }),
+      nativeTimeout(action),
+      "The Clipper helper didn't answer. Reload the add-on, then try again.",
     );
   let finish;
   const turn = new Promise((resolve) => {
@@ -49,42 +44,28 @@ async function nativeHost(action) {
   await previous.catch(() => {});
   try {
     const reply = await run();
-    return reply;
-  } catch (error) {
-    const running = await serverUp();
-    if (action === "off" && !running) return { ok: true, running: false };
-    if ((action === "ensure" || action === "refresh") && running) return { ok: true, running: true };
-    throw error;
+    if (reply?.ok === false && reply.error) throw new Error(reply.error);
+    return reply || { ok: false };
   } finally {
     finish();
   }
 }
 
-async function waitForHealth(wantOn, ms) {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if ((await serverUp()) === wantOn) return true;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  return (await serverUp()) === wantOn;
-}
-
-async function ensureServer() {
-  if (await serverUp()) return;
-  try {
-    await nativeHost("ensure");
-  } catch (error) {
-    if (await waitForHealth(true, 4000)) return;
-    throw new Error(error.message || "Reload Clipper in about:debugging, allow it to start programs, then try again.");
-  }
-  if (await waitForHealth(true, 10000)) return;
-  throw new Error("Clipper didn't start.");
-}
-
 function failureText(error) {
   const text = String(error?.message || error || "");
-  if (/Failed to fetch|NetworkError/i.test(text)) return "Clipper didn't start. Try again.";
+  if (/Failed to fetch|NetworkError|native host|helper didn't answer/i.test(text)) {
+    return "Reload Clipper in about:debugging, allow it to start programs, then try again.";
+  }
   return text || "Something went wrong.";
+}
+
+async function helperReady() {
+  try {
+    const reply = await nativeHost("ping");
+    return !!reply?.ok;
+  } catch {
+    return false;
+  }
 }
 
 async function rememberFolder(path) {
@@ -103,27 +84,12 @@ async function recordSave(entry) {
 }
 
 async function fileExists({ folder, name, format }) {
-  await ensureServer();
-  const response = await fetch(`${SERVER}/api/exists`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ folder: folder || "", name: name || "", format: format || "mp4" }),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (response.status === 404) return { exists: false };
-  if (!response.ok) throw new Error(payload.error || "Couldn't check that name.");
-  return payload;
+  const payload = await nativeHost("exists", { folder: folder || "", name: name || "", format: format || "mp4" });
+  return { exists: !!payload.exists, path: payload.path || "" };
 }
 
 async function browseFolder(folder) {
-  await ensureServer();
-  const response = await fetch(`${SERVER}/api/browse`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ folder: folder || "" }),
-  });
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || "Couldn't open the folder menu.");
+  const payload = await nativeHost("browse", { folder: folder || "" });
   await rememberFolder(payload.path || "");
   return { path: payload.path || "" };
 }
@@ -136,14 +102,15 @@ async function ownedJob(id) {
 async function pollJob(id) {
   for (;;) {
     if (!(await ownedJob(id))) return { ok: true, replaced: true };
-    const jobResponse = await fetch(`${SERVER}/api/jobs/${id}`);
-    const job = await jobResponse.json().catch(() => ({}));
-    if (!(await ownedJob(id))) return { ok: true, replaced: true };
-    if (!jobResponse.ok) {
-      const message = job.error || "That download is no longer here.";
+    let job;
+    try {
+      job = await nativeHost("job", { id });
+    } catch (error) {
+      const message = failureText(error);
       await ext.storage.local.set({ saveStatus: message, saveKind: "error", saveProgress: null, saveProgressText: "" });
       return { error: message };
     }
+    if (!(await ownedJob(id))) return { ok: true, replaced: true };
     const saved = job.clips?.[0];
     if (job.status === "running") {
       await ext.storage.local.set({
@@ -180,30 +147,20 @@ async function saveClip(clip) {
     saveProgress: 0,
     saveProgressText: "Starting download…",
   });
-  await ensureServer();
-  const response = await fetch(`${SERVER}/api/jobs`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      clips: [{
-        url: clip.url,
-        format: clip.format,
-        quality: clip.quality,
-        folder: clip.folder,
-        name_conflict: clip.name_conflict || "ask",
-        pad_before: clip.pad_before || 0,
-        pad_after: clip.pad_after || 0,
-        download_mode: clip.download_mode || "auto",
-        parts: [{ name: clip.name, start: clip.start, end: clip.end }],
-      }],
-    }),
+  const payload = await nativeHost("save", {
+    clip: {
+      url: clip.url,
+      format: clip.format,
+      quality: clip.quality,
+      folder: clip.folder,
+      name_conflict: clip.name_conflict || "ask",
+      pad_before: clip.pad_before || 0,
+      pad_after: clip.pad_after || 0,
+      download_mode: clip.download_mode || "auto",
+      parts: [{ name: clip.name, start: clip.start, end: clip.end }],
+    },
   });
-  const payload = await response.json();
-  if (response.status === 409 && /already running/i.test(payload.error || "")) {
-    const stored = await ext.storage.local.get("jobId");
-    if (stored.jobId) return pollJob(stored.jobId);
-  }
-  if (!response.ok) throw new Error(payload.error || "The clip didn't start.");
+  if (!payload?.id) throw new Error(payload?.error || "The clip didn't start.");
   await ext.storage.local.set({
     folder: clip.folder,
     customFolder: clip.folder,
@@ -224,7 +181,6 @@ async function saveClip(clip) {
 async function resume() {
   const stored = await ext.storage.local.get(["jobId", "saveKind"]);
   if (!stored.jobId || stored.saveKind === "ok" || stored.saveKind === "error") return { ok: true };
-  if (!(await serverUp())) return { ok: false };
   return pollJob(stored.jobId);
 }
 
@@ -253,24 +209,28 @@ ext.runtime.onMessage.addListener((message, sender) => {
 });
 
 async function serverControl(action) {
-  if (action === "status") return { ok: true, running: await serverUp() };
-  const mapped = action === "on" ? "ensure" : action;
-  try {
-    await nativeHost(mapped);
-  } catch (error) {
-    const running = await waitForHealth(mapped !== "off", 6000);
-    if ((mapped === "off" && !running) || (mapped !== "off" && running)) return { ok: true, running };
-    return { ok: false, running, error: error.message || "Couldn't change the server." };
+  if (action === "status" || action === "on") {
+    const ready = await helperReady();
+    return { ok: ready, ready, running: ready };
   }
-  const wantOn = mapped !== "off";
-  const running = await waitForHealth(wantOn, 8000);
-  if (wantOn !== running) {
-    return { ok: false, running, error: wantOn ? "Clipper didn't start." : "Clipper is still running." };
+  if (action === "refresh" || action === "off") {
+    await ext.storage.local.set({
+      jobId: "",
+      saveKind: "",
+      saveStatus: action === "refresh" ? "Stopped the download." : "",
+      saveProgress: null,
+      saveProgressText: "",
+      pendingSave: null,
+    });
+    await nativeHost(action === "refresh" ? "refresh" : "off");
+    const ready = await helperReady();
+    return { ok: ready, ready, running: ready };
   }
-  return { ok: true, running };
+  const ready = await helperReady();
+  return { ok: ready, ready, running: ready };
 }
 
-async function stopServerIfFirefoxClosed() {
+async function stopIfFirefoxClosed() {
   try {
     const windows = await ext.windows.getAll();
     if (windows.length) return;
@@ -278,7 +238,7 @@ async function stopServerIfFirefoxClosed() {
     return;
   }
   try {
-    await fetch(`${SERVER}/api/shutdown`, { method: "GET", keepalive: true, signal: AbortSignal.timeout(500) });
+    await nativeHost("off");
   } catch {
     /* Firefox is going away */
   }
@@ -286,7 +246,7 @@ async function stopServerIfFirefoxClosed() {
 
 if (ext.windows?.onRemoved) {
   ext.windows.onRemoved.addListener(() => {
-    stopServerIfFirefoxClosed();
+    stopIfFirefoxClosed();
   });
 }
 

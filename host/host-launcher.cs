@@ -41,7 +41,7 @@ internal static class Program
             toHost.Start();
             fromHost.Start();
             err.Start();
-            if (!process.WaitForExit(10000))
+            if (!process.WaitForExit(300000))
             {
                 try { process.Kill(); } catch { }
                 return 1;

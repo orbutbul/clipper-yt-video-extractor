@@ -51,6 +51,7 @@ MAX_CLIPS = 40
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HIDDEN_BIN = ROOT / "hidden-bin"
 PID_FILE = ROOT / "host" / "server.pid"
+JOB_FILE = ROOT / "host" / "job.json"
 YT_DLP = [sys.executable, "-u", "-m", "yt_dlp"]
 YT_DLP_FLAGS = [
     "--no-update",
@@ -442,22 +443,32 @@ def open_dialog(initial: str) -> str:
 
 def public_job(job: dict) -> dict:
     return {
-        "id": job["id"],
-        "status": job["status"],
-        "error": job["error"],
+        "id": job.get("id") or "",
+        "status": job.get("status") or "running",
+        "error": job.get("error") or "",
         "clips": [
             {
-                "name": clip["name"] or "Untitled",
-                "state": clip["state"],
-                "message": clip["message"],
-                "path": clip["path"],
+                "name": clip.get("name") or "Untitled",
+                "state": clip.get("state") or "queued",
+                "message": clip.get("message") or "",
+                "path": clip.get("path") or "",
             }
-            for clip in job["clips"]
+            for clip in job.get("clips") or []
         ],
-        "log": job["log"][-80:],
+        "log": (job.get("log") or [])[-80:],
         "progress": job.get("progress"),
         "progress_text": job.get("progress_text") or "",
     }
+
+
+def persist_job(job: dict | None) -> None:
+    if not job:
+        return
+    try:
+        JOB_FILE.parent.mkdir(parents=True, exist_ok=True)
+        JOB_FILE.write_text(json.dumps(public_job(job)), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def remember(job: dict, text: str) -> None:
@@ -485,6 +496,9 @@ def remember(job: dict, text: str) -> None:
                     job["progress_text"] = "Finding the video…"
                 elif "[merger]" in lowered:
                     job["progress_text"] = "Merging video and audio"
+    persist_job(job)
+
+
 def mark(job: dict, index: int, state: str, message: str, path: str = "") -> None:
     with lock:
         clip = job["clips"][index]
@@ -492,6 +506,7 @@ def mark(job: dict, index: int, state: str, message: str, path: str = "") -> Non
         clip["message"] = message
         if path:
             clip["path"] = path
+    persist_job(job)
 
 
 def real_node_dir() -> Path | None:
@@ -653,6 +668,7 @@ def stop_active_process() -> None:
 def terminate_server() -> None:
     global busy, current_job_id
     stop_active_process()
+    kill_stray_downloads()
     with lock:
         busy = False
         current_job_id = None
@@ -978,11 +994,74 @@ def run_job(job: dict) -> None:
             job["error"] = str(error)
         remember(job, str(error))
     finally:
+        persist_job(job)
         shutil.rmtree(work, ignore_errors=True)
         with lock:
             if current_job_id == job["id"]:
                 busy = False
                 current_job_id = None
+        persist_job(job)
+
+
+class NameTaken(ValueError):
+    def __init__(self, message: str, path: str = ""):
+        super().__init__(message)
+        self.path = path
+
+
+def clips_from_payload(raw_clips: list) -> list[dict]:
+    missing = [name for name, ok in tool_status().items() if not ok]
+    if missing:
+        raise ValueError("Missing " + ", ".join(missing) + " on this computer.")
+    if not isinstance(raw_clips, list) or not raw_clips:
+        raise ValueError("Add at least one clip.")
+    clips: list[dict] = []
+    for index, raw in enumerate(raw_clips):
+        clips.extend(clean_entry(raw, index))
+    if len(clips) > MAX_CLIPS:
+        raise ValueError(f"Save up to {MAX_CLIPS} parts at a time.")
+    for clip in clips:
+        clip["folder"] = str(clip["folder"])
+        if clip["name"]:
+            existing = destination_for(Path(clip["folder"]), clip["name"], clip["format"])
+            if existing.exists() and clip.get("name_conflict") != "number":
+                raise NameTaken(f"{clip['name']}: a file with that name is already in the folder.", str(existing))
+    return clips
+
+
+def make_job(clips: list[dict], job_id: str = "") -> dict:
+    return {
+        "id": job_id or uuid.uuid4().hex[:12],
+        "status": "running",
+        "error": "",
+        "clips": clips,
+        "log": [],
+        "progress": 0,
+        "progress_text": "Starting download…",
+    }
+
+
+def begin_job(job: dict) -> None:
+    global busy, current_job_id
+    previous = None
+    with lock:
+        if busy and current_job_id and current_job_id in jobs:
+            previous = jobs[current_job_id]
+        busy = True
+        current_job_id = job["id"]
+        jobs[job["id"]] = job
+    if previous is not None and previous is not job:
+        abandon_job(previous, "Stopped so the new clip could start.")
+        stop_active_process()
+    persist_job(job)
+
+
+def run_job_file(path: Path) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    clips = clips_from_payload(list(data.get("clips") or []))
+    job = make_job(clips, str(data.get("id") or ""))
+    begin_job(job)
+    run_job(job)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1071,60 +1150,18 @@ class Handler(BaseHTTPRequestHandler):
             terminate_server()
             return
         if path == "/api/jobs":
-            raw_clips = data.get("clips")
-            if not isinstance(raw_clips, list) or not raw_clips:
-                self.send_json(400, {"error": "Add at least one clip."})
-                return
-            missing = [name for name, ok in tool_status().items() if not ok]
-            if missing:
-                self.send_json(400, {"error": "Missing " + ", ".join(missing) + " on this computer."})
-                return
             try:
-                clips = []
-                for index, raw in enumerate(raw_clips):
-                    clips.extend(clean_entry(raw, index))
+                clips = clips_from_payload(data.get("clips"))
+            except NameTaken as error:
+                self.send_json(409, {"error": str(error), "code": "name_taken", "path": error.path})
+                return
             except ValueError as error:
                 self.send_json(400, {"error": str(error)})
                 return
-            if len(clips) > MAX_CLIPS:
-                self.send_json(400, {"error": f"Save up to {MAX_CLIPS} parts at a time."})
-                return
-            for clip in clips:
-                clip["folder"] = str(clip["folder"])
-                if clip["name"]:
-                    existing = destination_for(clip["folder"], clip["name"], clip["format"])
-                    if existing.exists() and clip.get("name_conflict") != "number":
-                        self.send_json(
-                            409,
-                            {
-                                "error": f"{clip['name']}: a file with that name is already in the folder.",
-                                "code": "name_taken",
-                                "path": str(existing),
-                            },
-                        )
-                        return
-            job_id = uuid.uuid4().hex[:12]
-            job = {
-                "id": job_id,
-                "status": "running",
-                "error": "",
-                "clips": clips,
-                "log": [],
-                "progress": 0,
-                "progress_text": "Starting download…",
-            }
-            previous = None
-            with lock:
-                if busy and current_job_id and current_job_id in jobs:
-                    previous = jobs[current_job_id]
-                busy = True
-                current_job_id = job_id
-                jobs[job_id] = job
-            if previous is not None and previous is not job:
-                abandon_job(previous, "Stopped so the new clip could start.")
-                stop_active_process()
+            job = make_job(clips)
+            begin_job(job)
             threading.Thread(target=run_job, args=(job,), daemon=True).start()
-            self.send_json(200, {"id": job_id})
+            self.send_json(200, {"id": job["id"]})
             return
         if path == "/api/exists":
             try:
@@ -1190,6 +1227,9 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "--browse":
         sys.stdout.write(open_dialog(sys.argv[2] if len(sys.argv) > 2 else ""))
+        return
+    if len(sys.argv) > 2 and sys.argv[1] == "--job":
+        run_job_file(Path(sys.argv[2]))
         return
     standby = len(sys.argv) > 1 and sys.argv[1] == "--standby"
     url = f"http://{HOST}:{PORT}"

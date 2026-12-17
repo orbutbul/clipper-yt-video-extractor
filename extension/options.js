@@ -66,20 +66,15 @@ function paintServer(running, phase) {
   serverOff.classList.toggle("active", serverAction === "off" || (serverAction === "" && !on));
   serverRefresh.classList.toggle("active", serverAction === "refresh");
   if (phase) serverLabel.textContent = phase;
-  else if (serverAction === "on") serverLabel.textContent = "Starting server…";
-  else if (serverAction === "off") serverLabel.textContent = "Stopping server…";
-  else if (serverAction === "refresh") serverLabel.textContent = "Restarting server…";
-  else serverLabel.textContent = on ? "Server on" : "Server off";
+  else if (serverAction === "on") serverLabel.textContent = "Checking helper…";
+  else if (serverAction === "off") serverLabel.textContent = "Stopping download…";
+  else if (serverAction === "refresh") serverLabel.textContent = "Stopping download…";
+  else serverLabel.textContent = on ? "Helper ready" : "Helper not answering";
   paintServerDot(serverDot, on);
 }
 
 async function probeServer() {
-  try {
-    const health = await fetch(`${CLIPPER_SERVER}/api/health`, { signal: AbortSignal.timeout(700) });
-    return health.ok;
-  } catch {
-    return false;
-  }
+  return probeClipperServer();
 }
 
 async function waitForServer(wantOn, ms) {
@@ -100,28 +95,25 @@ async function controlServer(action) {
   serverOn.disabled = true;
   serverOff.disabled = true;
   serverRefresh.disabled = true;
-  const phase = action === "refresh" ? "Restarting server…" : action === "on" ? "Starting server…" : "Stopping server…";
-  paintServer(action === "off" ? false : await probeServer(), phase);
+  const phase = action === "on" ? "Checking helper…" : "Stopping download…";
+  paintServer(await probeServer(), phase);
   setStatus(phase, "");
   try {
     const result = await ext.runtime.sendMessage({ type: "server", action });
-    const up = await waitForServer(action !== "off", 8000);
+    const up = await waitForServer(true, 8000);
     serverAction = "";
     paintServer(up);
-    if (result?.error && ((action === "off" && up) || (action !== "off" && !up))) {
+    if (result?.error && !up) {
       setStatus(result.error, "error");
     } else {
-      setStatus(up ? "Server on." : "Server off.", up ? "ok" : "");
+      setStatus(up ? "Helper ready." : "Reload the add-on, then try again.", up ? "ok" : "error");
     }
   } catch (error) {
-    const up = await waitForServer(action !== "off", 3000);
+    const up = await waitForServer(true, 3000);
     serverAction = "";
     paintServer(up);
-    if ((action === "off" && !up) || (action !== "off" && up)) {
-      setStatus(up ? "Server on." : "Server off.", up ? "ok" : "");
-    } else {
-      setStatus(error.message || "Couldn't change the server.", "error");
-    }
+    if (up) setStatus("Helper ready.", "ok");
+    else setStatus(error.message || "Reload the add-on, then try again.", "error");
   } finally {
     serverAction = "";
     serverOn.disabled = false;
@@ -183,16 +175,6 @@ ext.storage.onChanged.addListener((changes, area) => {
 });
 
 async function restore() {
-  let serverDown = false;
-  try {
-    const health = await fetch(`${CLIPPER_SERVER}/api/health`, { signal: AbortSignal.timeout(700) });
-    if (health.ok) {
-      const body = await health.json();
-      if (body.presets) Object.assign(CLIPPER_PRESETS, body.presets);
-    }
-  } catch {
-    serverDown = true;
-  }
   const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "downloadMode", "recentFolders", "padBefore", "padAfter", "nameConflict"]);
   formatEl.value = "mp4";
   fillQualitySelect(qualityEl, formatEl.value, stored.quality || defaultQuality(formatEl.value));
@@ -202,8 +184,9 @@ async function restore() {
   padAfterEl.value = String(Number(stored.padAfter) || 0);
   nameConflictEl.value = stored.nameConflict === "stop" ? "stop" : "ask";
   paintFolders(stored.recentFolders);
-  paintServer(!serverDown);
-  if (serverDown) setStatus("Clipper starts when you choose a folder or save.", "");
+  const up = await probeClipperServer();
+  paintServer(up);
+  if (!up) setStatus("Reload the add-on in about:debugging, then allow it to start programs.", "error");
 }
 
 restore();

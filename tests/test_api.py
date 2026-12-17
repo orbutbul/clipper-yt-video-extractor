@@ -55,6 +55,35 @@ def test_shutdown_stops_server_process(api, monkeypatch):
     assert called.get("hit") is True
 
 
+def test_terminate_server_stops_download_first(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "stop_active_process", lambda: calls.append("stop"))
+    monkeypatch.setattr(server, "kill_stray_downloads", lambda: calls.append("stray"))
+
+    class FakeThread:
+        def __init__(self, target=None, daemon=None):
+            self.target = target
+
+        def start(self):
+            calls.append("exit")
+
+    monkeypatch.setattr(server.threading, "Thread", FakeThread)
+    with server.lock:
+        server.busy = True
+        server.current_job_id = "job1"
+        server.jobs["job1"] = {
+            "id": "job1",
+            "status": "running",
+            "error": "",
+            "progress_text": "Downloading",
+            "clips": [{"state": "downloading", "message": "Downloading the video"}],
+        }
+    server.terminate_server()
+    assert calls[:2] == ["stop", "stray"]
+    assert server.jobs["job1"]["status"] == "error"
+    assert server.busy is False
+
+
 def test_jobs_reject_empty_list(api):
     status, body = post(f"{api}/api/jobs", {"clips": []})
     assert status == 400

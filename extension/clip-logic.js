@@ -26,8 +26,6 @@ function defaultQuality(format) {
   return "1080";
 }
 
-const CLIPPER_SERVER = "http://127.0.0.1:8765";
-
 const CLIPPER_QUALITY = {
   mp4: [["1080", "1080p"], ["720", "720p"], ["480", "480p"], ["best", "Best available"]],
 };
@@ -114,23 +112,12 @@ function paintServerDot(dot, running) {
 }
 
 async function probeClipperServer() {
+  const ext = globalThis.browser ?? globalThis.chrome;
+  if (!ext?.runtime?.sendMessage) return false;
   try {
-    const health = await fetch(`${CLIPPER_SERVER}/api/health`, { signal: AbortSignal.timeout(700) });
-    return health.ok;
+    const result = await ext.runtime.sendMessage({ type: "server", action: "status" });
+    return !!(result && result.ok);
   } catch {
     return false;
-  }
-}
-
-function stopClipperServer() {
-  try {
-    navigator.sendBeacon(`${CLIPPER_SERVER}/api/shutdown`);
-  } catch {
-    /* popup may already be tearing down */
-  }
-  try {
-    fetch(`${CLIPPER_SERVER}/api/shutdown`, { method: "POST", keepalive: true }).catch(() => {});
-  } catch {
-    /* ignore */
   }
 }

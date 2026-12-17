@@ -16,6 +16,8 @@ host/clipper.log
 host/firefox-startup.log
 host/last_folder.txt
 host/server.pid
+host/job.json
+host/job-*.json
 host/install-ok.txt
 host/ff-*/
 
