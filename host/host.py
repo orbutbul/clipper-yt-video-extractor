@@ -154,14 +154,26 @@ def start_job(clips: list) -> dict:
     new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
     if SHOW_DOWNLOAD_CONSOLE and new_console:
         launcher = str(console_python if console_python.exists() else exe)
-        command = [launcher, "-u", str(ROOT / "server.py"), "--job", str(request_path), "--console"]
-        flags = new_console | subprocess.CREATE_NEW_PROCESS_GROUP
-        flags |= getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+        opener = str(pythonw if pythonw.exists() else exe)
+        # Same breakaway launch as the folder picker. The opener, not this
+        # process, creates the console, so Firefox's pipes stay intact.
+        flags = (
+            getattr(subprocess, "DETACHED_PROCESS", 0)
+            | subprocess.CREATE_NEW_PROCESS_GROUP
+            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+        )
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = 1
         subprocess.Popen(
-            command,
+            [opener, str(HOST_DIR / "open_console.py"), launcher, str(ROOT / "server.py"), str(request_path)],
             cwd=str(ROOT),
             creationflags=flags,
-            close_fds=False,
+            startupinfo=startup,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
     else:
         launcher = str(pythonw if pythonw.exists() else exe)

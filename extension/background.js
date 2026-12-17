@@ -3,6 +3,30 @@ if (typeof importScripts === "function") {
 }
 
 const ext = globalThis.browser ?? globalThis.chrome;
+const AGENT = "http://127.0.0.1:8734";
+
+async function agentRequest(path, payload) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(AGENT + path, {
+      method: payload ? "POST" : "GET",
+      headers: payload ? { "Content-Type": "application/json" } : undefined,
+      body: payload ? JSON.stringify(payload) : undefined,
+      signal: controller.signal,
+    });
+    const data = await response.json();
+    if (!response.ok || data?.ok === false) throw new Error(data?.error || "The clip didn't start.");
+    return data;
+  } catch (error) {
+    if (error?.name === "AbortError" || /fetch|NetworkError|Failed to fetch|aborted/i.test(String(error?.message || error))) {
+      throw new Error("Clipper isn't running on this computer. Start it, then save again.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 let savedWatch = null;
 
@@ -99,14 +123,29 @@ function nativeTimeout(action) {
   return 8000;
 }
 
+function nativeDisconnect(error) {
+  const text = String(error?.message || error || "");
+  return /Failed to fetch|NetworkError|native host|disconnected|No such native|helper didn't answer/i.test(text);
+}
+
 async function nativeHost(action, extra = {}) {
-  const run = () =>
+  const once = () =>
     withTimeout(
       ext.runtime.sendNativeMessage("com.clipper.host", { action, ...extra }),
       nativeTimeout(action),
       "The Clipper helper didn't answer. Reload the add-on, then try again.",
     );
-  if (action === "browse" || action === "reveal") {
+  const run = async () => {
+    try {
+      return await once();
+    } catch (error) {
+      // Save already starts the download. A second try would open another window.
+      if (action === "save" || !nativeDisconnect(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return await once();
+    }
+  };
+  if (action === "browse" || action === "reveal" || action === "job") {
     const reply = await run();
     if (reply?.ok === false && reply.error) throw new Error(reply.error);
     return reply || { ok: false };
@@ -161,7 +200,8 @@ async function browseFolder(folder) {
 }
 
 async function saveClip(clip) {
-  const payload = await nativeHost("save", {
+  await ext.storage.local.set({ saveStatus: "Saving…", saveKind: "" });
+  const payload = await agentRequest("/save", {
     clip: {
       url: clip.url,
       format: clip.format,
@@ -181,8 +221,10 @@ async function saveClip(clip) {
     format: clip.format,
     quality: clip.quality,
     jobId: payload.id,
+    saveStatus: "Saving…",
+    saveKind: "",
   });
-  return { ok: true, id: payload.id, message: "Download started." };
+  return { ok: true, id: payload.id, message: "Saving…" };
 }
 
 ext.runtime.onMessage.addListener((message, sender) => {
@@ -201,10 +243,15 @@ ext.runtime.onMessage.addListener((message, sender) => {
     return fileExists(message).catch((error) => ({ error: failureText(error) }));
   }
   if (message?.type === "save") {
-    return saveClip(message.clip).catch((error) => ({ error: failureText(error) }));
+    return saveClip(message.clip).catch(async (error) => {
+      const text = failureText(error);
+      await ext.storage.local.set({ saveStatus: text, saveKind: "error" });
+      return { error: text };
+    });
   }
   if (message?.type === "job") {
-    return nativeHost("job", { id: message.id || "" }).catch((error) => ({ error: failureText(error) }));
+    const id = encodeURIComponent(message.id || "");
+    return agentRequest(`/job?id=${id}`).catch((error) => ({ error: error?.message || "The clip wasn't saved." }));
   }
   if (message?.type === "server") {
     return serverControl(message.action).catch((error) => ({ ok: false, error: failureText(error) }));

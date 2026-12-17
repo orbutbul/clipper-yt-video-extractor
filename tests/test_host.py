@@ -65,8 +65,9 @@ def test_host_save_can_show_a_console(monkeypatch, tmp_path):
     started = {}
 
     def fake_popen(args, **kwargs):
-        started["args"] = list(args)
+        started["args"] = args
         started["flags"] = kwargs.get("creationflags") or 0
+        started["stdin"] = kwargs.get("stdin")
         return None
 
     monkeypatch.setattr(host, "SHOW_DOWNLOAD_CONSOLE", True)
@@ -87,10 +88,62 @@ def test_host_save_can_show_a_console(monkeypatch, tmp_path):
         }
     )
     assert reply["ok"] is True
-    assert started["args"][-1] == "--console"
-    new_console = getattr(host.subprocess, "CREATE_NEW_CONSOLE", 0)
-    assert new_console and started["flags"] & new_console
+    assert started["args"][1].endswith("open_console.py")
+    assert started["args"][2].lower().endswith("python.exe")
+    assert started["args"][3].endswith("server.py")
+    assert started["args"][4].endswith(".json")
+    assert started["stdin"] is subprocess.DEVNULL
+    assert started["flags"] & getattr(host.subprocess, "DETACHED_PROCESS", 0)
     assert started["flags"] & getattr(host.subprocess, "CREATE_NO_WINDOW", 0) == 0
+    assert started["flags"] & getattr(host.subprocess, "CREATE_NEW_CONSOLE", 0) == 0
+
+
+def test_agent_window_describes_the_job():
+    agent_path = ROOT / "host" / "agent.py"
+    spec = importlib.util.spec_from_file_location("clipper_agent_describe", agent_path)
+    agent = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(agent)
+    assert agent.describe(None)[0] == "Ready"
+    assert agent.describe({"ok": True, "status": "running", "clips": [{"state": "downloading", "message": "Downloading the clip"}]})[0] == "Saving…"
+    title, body = agent.describe({"ok": True, "status": "done", "clips": [{"state": "done", "message": "Saved zoo.mp4", "path": "C:\\Clips\\zoo.mp4"}]})
+    assert title == "Saved"
+    assert "zoo.mp4" in body
+    assert agent.describe({"ok": True, "status": "error", "error": "Stopped.", "clips": [{"state": "error", "message": "Stopped."}]})[0] == "Not saved"
+
+
+def test_agent_save_opens_its_own_console(monkeypatch, tmp_path):
+    agent_path = ROOT / "host" / "agent.py"
+    spec = importlib.util.spec_from_file_location("clipper_agent", agent_path)
+    agent = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(agent)
+    started = {}
+
+    def fake_popen(args, **kwargs):
+        started["args"] = list(args)
+        started["flags"] = kwargs.get("creationflags") or 0
+        return None
+
+    monkeypatch.setattr(agent, "HOST_DIR", tmp_path)
+    monkeypatch.setattr(agent.native, "JOB_FILE", tmp_path / "job.json")
+    monkeypatch.setattr(agent.native, "stop_download", lambda: None)
+    monkeypatch.setattr(agent.subprocess, "Popen", fake_popen)
+    reply = agent.accept_save(
+        {
+            "clip": {
+                "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                "format": "mp4",
+                "quality": "480",
+                "folder": str(tmp_path),
+                "parts": [{"name": "zoo", "start": "0:00", "end": "+2"}],
+            }
+        }
+    )
+    assert reply["ok"] is True
+    assert started["args"][-1] == "--console"
+    assert started["flags"] & subprocess.CREATE_NEW_CONSOLE
+    assert (tmp_path / f"job-{reply['id']}.json").exists()
 
 
 def test_host_browse_starts_visible_picker(monkeypatch, tmp_path):

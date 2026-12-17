@@ -6,7 +6,6 @@ const nameEl = document.querySelector("#name");
 const statusEl = document.querySelector("#status");
 const saveButton = document.querySelector("#save");
 const folderEl = document.querySelector("#folder");
-const browseButton = document.querySelector("#browse");
 const formatEl = document.querySelector("#format");
 
 let current = null;
@@ -68,7 +67,7 @@ async function loadState() {
   tabId = watch?.tabId ?? null;
   if (!watch?.url) {
     render(null);
-    setStatus("Open a YouTube video, then open this menu.", "");
+    if (!statusEl.textContent) setStatus("Open a YouTube video, then open this menu.", "");
     return;
   }
   let inTime = null;
@@ -91,9 +90,13 @@ async function loadState() {
 
 function persistFolder(path) {
   const folder = String(path || "").trim();
-  if (!folder) return;
   folderEl.value = folder;
   ext.storage.local.set({ folder, customFolder: folder });
+}
+
+function rememberStatus(text, kind) {
+  setStatus(text, kind);
+  ext.storage.local.set({ saveStatus: text || "", saveKind: kind || "" });
 }
 
 nameEl.addEventListener("input", () => {
@@ -107,29 +110,10 @@ formatEl.addEventListener("change", () => {
   ext.storage.local.set({ format: formatEl.value });
 });
 
-browseButton.addEventListener("click", async () => {
-  browseButton.disabled = true;
-  setStatus("Opening the folder menu…", "");
-  try {
-    const result = await ext.runtime.sendMessage({ type: "browse", folder: folderEl.value });
-    if (result?.error) throw new Error(result.error);
-    if (result?.path) {
-      persistFolder(result.path);
-      setStatus(`Saving to ${shortFolder(result.path)}`, "ok");
-    } else {
-      setStatus("No folder was chosen.", "");
-    }
-  } catch (error) {
-    setStatus(error.message || "Couldn't open the folder menu.", "error");
-  } finally {
-    browseButton.disabled = false;
-  }
-});
-
 saveButton.addEventListener("click", async () => {
   if (!current?.url || !clipSaveAllowed(current.inTime, current.outTime)) return;
   saveButton.disabled = true;
-  setStatus("Starting download…", "");
+  rememberStatus("Saving…", "");
   try {
     const stored = await ext.storage.local.get(["quality", "downloadMode", "padBefore", "padAfter"]);
     const format = formatEl.value || "mp4";
@@ -140,7 +124,7 @@ saveButton.addEventListener("click", async () => {
         url: current.url,
         format,
         quality: stored.quality || defaultQuality(format),
-        folder: folderEl.value.trim() || CLIPPER_PRESETS[format],
+        folder: folderEl.value.trim(),
         name: nameEl.value.trim(),
         videoTitle: current.title || "",
         start: formatTime(padded.start),
@@ -151,17 +135,21 @@ saveButton.addEventListener("click", async () => {
         download_mode: stored.downloadMode || "auto",
       },
     });
-    if (result?.error) setStatus(result.error, "error");
-    else setStatus(result?.message || "Download started.", "ok");
+    if (result?.error) rememberStatus(result.error, "error");
+    else rememberStatus("Saving…", "");
   } catch (error) {
-    setStatus(error.message || "The clip wasn't saved.", "error");
+    rememberStatus(error.message || "The clip wasn't saved.", "error");
   } finally {
     saveButton.disabled = !clipSaveAllowed(current?.inTime, current?.outTime);
   }
 });
 
 ext.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes.watch?.newValue?.url) return;
+  if (area !== "local") return;
+  if (changes.saveStatus || changes.saveKind) {
+    setStatus(changes.saveStatus?.newValue ?? statusEl.textContent, changes.saveKind?.newValue ?? statusEl.className);
+  }
+  if (!changes.watch?.newValue?.url) return;
   const watch = changes.watch.newValue;
   if (current?.url === watch.url) {
     render({ ...current, title: watch.title || current.title });
@@ -175,7 +163,7 @@ ext.storage.onChanged.addListener((changes, area) => {
 function jobLine(job) {
   const clip = job?.clips?.[0];
   const busy = job?.status === "running" || ["queued", "downloading", "saving"].includes(clip?.state);
-  if (busy) return { text: clip?.message || "Saving…", kind: "" };
+  if (busy) return { text: "Saving…", kind: "" };
   if (clip?.state === "done" || job?.status === "done") return { text: clip?.message || "Saved.", kind: "ok" };
   return { text: clip?.message || job?.error || "The clip wasn't saved.", kind: "error" };
 }
@@ -187,18 +175,19 @@ async function showSavedJob() {
     const job = await ext.runtime.sendMessage({ type: "job", id: stored.jobId });
     if (!job || job.error || job.ok === false) return;
     const line = jobLine(job);
-    setStatus(line.text, line.kind);
+    rememberStatus(line.text, line.kind);
   } catch {
-    /* The helper had nothing to report. */
+    /* Keep the status saved from the last open. */
   }
 }
 
 async function restore() {
-  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "clipName"]);
+  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "clipName", "saveStatus", "saveKind"]);
   const format = stored.format && CLIPPER_FORMAT_LABELS[stored.format] ? stored.format : "mp4";
   fillFormatSelect(format);
-  folderEl.value = stored.customFolder || stored.folder || CLIPPER_PRESETS[format];
+  folderEl.value = stored.customFolder || stored.folder || "";
   nameEl.value = stored.clipName || "";
+  if (stored.saveStatus) setStatus(stored.saveStatus, stored.saveKind || "");
   await loadState();
   await showSavedJob();
 }

@@ -57,18 +57,6 @@ button {
   cursor: pointer;
 }
 
-.folder { display: flex; gap: 8px; }
-
-.folder input { flex: 1; }
-
-#browse {
-  align-self: end;
-  margin-top: 4px;
-  background: transparent;
-  color: var(--ink);
-  border: 1px solid var(--line);
-}
-
 #save {
   width: 100%;
   background: var(--accent);
