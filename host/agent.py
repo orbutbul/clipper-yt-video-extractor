@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,6 +18,8 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parent.parent
 HOST_DIR = Path(__file__).resolve().parent
 ADDRESS = ("127.0.0.1", 8734)
+# The download runs behind the window. Set this True to show its console again.
+SHOW_DOWNLOAD_WINDOW = False
 
 spec = importlib.util.spec_from_file_location("clipper_native_host", HOST_DIR / "host.py")
 native = importlib.util.module_from_spec(spec)
@@ -23,19 +27,265 @@ assert spec.loader is not None
 spec.loader.exec_module(native)
 
 
-def launch_console(request_path: Path) -> None:
+queue_lock = threading.Lock()
+pending: list[dict] = []
+current: dict | None = None
+worker_started = False
+history: list[dict] | None = None
+last_card: dict = {}
+HISTORY_FILE = HOST_DIR / "history.json"
+
+
+def clip_facts(payload: list) -> dict:
+    clip = payload[0] if payload else {}
+    part = (clip.get("parts") or [{}])[0] or {}
+    if not isinstance(part, dict):
+        part = {}
+    name = str(part.get("name") or "").strip() or str(clip.get("videoTitle") or "").strip() or "Clip"
+    return {
+        "name": name,
+        "title": str(clip.get("videoTitle") or "").strip() or name,
+        "start": str(part.get("start") or ""),
+        "end": str(part.get("end") or ""),
+        "folder": str(clip.get("folder") or ""),
+    }
+
+
+def clip_label(payload: list) -> str:
+    return clip_facts(payload)["name"]
+
+
+def marks_text(start: str, end: str) -> str:
+    if start and end:
+        return f"{start} – {end}"
+    return start or end or ""
+
+
+def load_history() -> list[dict]:
+    global history
+    if history is not None:
+        return history
+    try:
+        loaded = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+        history = loaded if isinstance(loaded, list) else []
+    except (OSError, json.JSONDecodeError):
+        history = []
+    return history
+
+
+def save_history() -> None:
+    if history is None:
+        return
+    try:
+        HISTORY_FILE.write_text(json.dumps(history[:40]), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def set_part_name(item: dict, name: str) -> None:
+    item["name"] = name
+    item["label"] = name
+    for clip in item.get("payload") or []:
+        parts = clip.get("parts") or []
+        if parts and isinstance(parts[0], dict):
+            parts[0]["name"] = name
+
+
+def set_folder(item: dict, folder: str) -> None:
+    item["folder"] = folder
+    for clip in item.get("payload") or []:
+        clip["folder"] = folder
+
+
+def place_file(path: str, folder: str) -> str:
+    source = Path(path)
+    dest_dir = Path(folder)
+    if not folder or not source.is_file():
+        return path
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / source.name
+    number = 2
+    while dest.exists() and dest.resolve() != source.resolve():
+        dest = dest_dir / f"{source.stem} {number}{source.suffix}"
+        number += 1
+    if dest.resolve() != source.resolve():
+        shutil.move(str(source), str(dest))
+    return str(dest)
+
+
+def apply_folder(item_id: str, folder: str) -> None:
+    if not item_id or not folder:
+        return
+    with queue_lock:
+        targets = list(pending)
+        if current is not None:
+            targets.append(current)
+        for item in targets:
+            if item.get("id") == item_id:
+                set_folder(item, folder)
+                return
+    saved = load_history()
+    for record in saved:
+        if record.get("id") != item_id:
+            continue
+        record["folder"] = folder
+        if record.get("path"):
+            try:
+                record["path"] = place_file(str(record["path"]), folder)
+            except OSError:
+                pass
+        save_history()
+        if last_card.get("id") == item_id:
+            last_card["folder"] = folder
+            last_card["path"] = record.get("path") or last_card.get("path")
+        return
+    if last_card.get("id") == item_id:
+        last_card["folder"] = folder
+        if last_card.get("path"):
+            try:
+                last_card["path"] = place_file(str(last_card["path"]), folder)
+            except OSError:
+                pass
+
+
+def rename_file(path: str, name: str) -> str:
+    source = Path(path)
+    if not source.is_file():
+        return path
+    cleaned = "".join(ch for ch in name if ch not in '<>:"/\\|?*').strip() or source.stem
+    dest = source.with_name(f"{cleaned}{source.suffix}")
+    number = 2
+    while dest.exists() and dest != source:
+        dest = source.with_name(f"{cleaned} {number}{source.suffix}")
+        number += 1
+    if dest != source:
+        source.rename(dest)
+    return str(dest)
+
+
+def remember_download(item: dict, job: dict) -> None:
+    clip = (job.get("clips") or [{}])[0]
+    if clip.get("state") != "done" and job.get("status") != "done":
+        return
+    path = str(clip.get("path") or "")
+    name = item.get("rename_to") or item.get("name") or "Clip"
+    if path and item.get("rename_to"):
+        try:
+            path = rename_file(path, item["rename_to"])
+        except OSError:
+            pass
+    folder = str(item.get("folder") or "")
+    if path and folder:
+        try:
+            path = place_file(path, folder)
+        except OSError:
+            pass
+    load_history()
+    assert history is not None
+    history.insert(0, {
+        "id": item["id"],
+        "name": name,
+        "title": item.get("title") or name,
+        "start": item.get("start") or "",
+        "end": item.get("end") or "",
+        "folder": item.get("folder") or "",
+        "path": path,
+    })
+    del history[40:]
+    save_history()
+
+
+def queue_labels() -> list[str]:
+    with queue_lock:
+        labels = [f"Now: {current['label']}"] if current else []
+        labels.extend(f"{index}. {item['label']}" for index, item in enumerate(pending, start=1))
+    return labels
+
+
+def launch_console(request_path: Path) -> subprocess.Popen | None:
     exe = Path(sys.executable)
     python = exe if exe.name.lower() != "pythonw.exe" else exe.with_name("python.exe")
-    flags = subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_NEW_PROCESS_GROUP
-    subprocess.Popen(
-        [str(python if python.exists() else exe), "-u", str(ROOT / "server.py"), "--job", str(request_path), "--console"],
+    command = [str(python if python.exists() else exe), "-u", str(ROOT / "server.py"), "--job", str(request_path)]
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP
+    if SHOW_DOWNLOAD_WINDOW and getattr(subprocess, "CREATE_NEW_CONSOLE", 0):
+        command.append("--console")
+        flags |= subprocess.CREATE_NEW_CONSOLE
+    else:
+        flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.Popen(
+        command,
         cwd=str(ROOT),
         creationflags=flags,
         close_fds=True,
+        stdin=subprocess.DEVNULL,
     )
 
 
+def run_one(item: dict) -> None:
+    item["started"] = True
+    native.stop_download()
+    request_path = HOST_DIR / f"job-{item['id']}.json"
+    request_path.write_text(json.dumps({"id": item["id"], "clips": item["payload"]}), encoding="utf-8")
+    native.write_job(
+        {
+            "id": item["id"],
+            "status": "running",
+            "error": "",
+            "clips": [{"name": item["label"], "state": "queued", "message": "Starting download…", "path": ""}],
+            "log": [],
+            "progress": 0,
+            "progress_text": "Starting download…",
+        }
+    )
+    proc = launch_console(request_path)
+    if proc is None:
+        return
+    while True:
+        job = native.read_job() or {}
+        if job.get("id") == item["id"] and job.get("status") not in {"", "running"}:
+            break
+        if proc.poll() is not None:
+            break
+        time.sleep(0.4)
+    job = native.read_job() or {}
+    if job.get("id") == item["id"]:
+        remember_download(item, job)
+        clip = (job.get("clips") or [{}])[0]
+        saved_ok = clip.get("state") == "done" or job.get("status") == "done"
+        path = str(clip.get("path") or item.get("folder") or "")
+        if saved_ok:
+            saved_rows = load_history()
+            if saved_rows and saved_rows[0].get("id") == item["id"]:
+                path = str(saved_rows[0].get("path") or path)
+        last_card.clear()
+        last_card.update({
+            "id": item["id"],
+            "name": item.get("rename_to") or item.get("name") or "Clip",
+            "title": item.get("title") or "",
+            "start": item.get("start") or "",
+            "end": item.get("end") or "",
+            "folder": item.get("folder") or "",
+            "path": path,
+            "done": saved_ok,
+            "failed": not saved_ok,
+        })
+
+
+def worker() -> None:
+    global current, worker_started
+    while True:
+        with queue_lock:
+            if not pending:
+                current = None
+                worker_started = False
+                return
+            item = pending.pop(0)
+            current = item
+        run_one(item)
+
+
 def accept_save(message: dict) -> dict:
+    global worker_started
     clip = message.get("clip")
     clips = message.get("clips")
     if isinstance(clips, list) and clips:
@@ -44,23 +294,28 @@ def accept_save(message: dict) -> dict:
         payload = [clip]
     else:
         return {"ok": False, "error": "No clip to save."}
-    native.stop_download()
     job_id = uuid.uuid4().hex[:12]
-    request_path = HOST_DIR / f"job-{job_id}.json"
-    request_path.write_text(json.dumps({"id": job_id, "clips": payload}), encoding="utf-8")
-    native.write_job(
-        {
-            "id": job_id,
-            "status": "running",
-            "error": "",
-            "clips": [{"name": "", "state": "queued", "message": "Starting download…", "path": ""}],
-            "log": [],
-            "progress": 0,
-            "progress_text": "Starting download…",
-        }
-    )
-    launch_console(request_path)
-    return {"ok": True, "id": job_id}
+    facts = clip_facts(payload)
+    item = {"id": job_id, "label": facts["name"], "payload": payload, "started": False, **facts}
+    with queue_lock:
+        pending.append(item)
+        place = len(pending) + (1 if current else 0)
+        start = not worker_started
+        if start:
+            worker_started = True
+    if start:
+        threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True, "id": job_id, "queued": place}
+
+
+def open_place(path: str) -> None:
+    target = Path(path)
+    if target.is_file():
+        subprocess.Popen(["explorer", f"/select,{target}"])
+        return
+    folder = target if target.is_dir() else target.parent
+    if folder.exists():
+        subprocess.Popen(["explorer", str(folder)])
 
 
 def job_status(job_id: str) -> dict:
@@ -132,36 +387,483 @@ def describe(job: dict | None) -> tuple[str, str]:
     return "Not saved", str(detail)
 
 
+def shown_clip(job: dict) -> dict | None:
+    with queue_lock:
+        active = dict(current) if current else None
+    if active:
+        path = ""
+        if job.get("ok") and job.get("id") == active.get("id"):
+            path = str((job.get("clips") or [{}])[0].get("path") or "")
+        active["path"] = path or active.get("folder") or ""
+        active["busy"] = True
+        return active
+    if last_card:
+        held = dict(last_card)
+        held["busy"] = False
+        return held
+    saved = load_history()
+    if saved:
+        latest = dict(saved[0])
+        latest["path"] = latest.get("path") or latest.get("folder") or ""
+        latest["busy"] = False
+        latest["done"] = True
+        return latest
+    return None
+
+
+def queue_rows() -> list[dict]:
+    with queue_lock:
+        rows = []
+        if current:
+            rows.append(dict(current))
+        rows.extend(dict(item) for item in pending)
+    for row in rows:
+        row["path"] = row.get("folder") or ""
+    return rows
+
+
+def stage_progress(job: dict, clip: dict | None, elapsed: float) -> tuple[float, str]:
+    """A rough bar: a little while it prepares, most of the bar while bytes move, then the end."""
+    if not clip:
+        return 0.0, ""
+    same = bool(job.get("ok") and job.get("id") == clip.get("id"))
+    piece = (job.get("clips") or [{}])[0] if same else {}
+    state = str(piece.get("state") or "")
+    message = str(piece.get("message") or "")
+    text = str(job.get("progress_text") or "") if same else ""
+    real = float(job.get("progress") or 0) if same else 0.0
+    words = text or message
+    finished = (bool(clip.get("done")) and not clip.get("busy")) or (same and (state == "done" or job.get("status") == "done"))
+    if finished and not clip.get("failed"):
+        return 100.0, "Saved"
+    if clip.get("failed") and not clip.get("busy"):
+        return 0.0, (message if same else "") or "Not saved"
+    if not clip.get("busy"):
+        return 0.0, ""
+    lowered = words.lower()
+    if state == "saving" or "saving the clip" in lowered or "moving the clip" in lowered or "merging" in lowered:
+        return min(99.0, 90.0 + min(real, 100.0) * 0.09), words or "Saving the clip"
+    if real > 0:
+        return 20.0 + min(real, 100.0) * 0.70, words or "Downloading"
+    if "downloading the clip" in lowered or "downloading the marked" in lowered:
+        return 20.0, words or "Downloading"
+    return min(20.0, 2.0 + elapsed * 1.6), words or "Starting download…"
+
+
 def run_window(server: ThreadingHTTPServer) -> None:
     import tkinter as tk
+    from tkinter import filedialog, ttk
+
+    bg = "#0e0e10"
+    card = "#17171a"
+    ink = "#f4f4f5"
+    muted = "#a1a1aa"
+    line = "#2a2a2e"
+    accent = "#e7c99a"
+    track = "#232328"
+    link_color = "#e7c99a"
 
     root = tk.Tk()
     root.title("Clipper")
-    root.geometry("420x160")
-    root.configure(bg="#16130f")
-    root.resizable(False, False)
-    status = tk.Label(root, text="Ready", bg="#16130f", fg="#efd7a8", font=("Segoe UI", 18))
-    status.pack(anchor="w", padx=16, pady=(16, 4))
-    detail = tk.Label(
-        root,
-        text="Save a clip from YouTube.",
-        bg="#16130f",
-        fg="#f6f1e7",
-        font=("Segoe UI", 11),
-        justify="left",
-        wraplength=388,
+    root.geometry("1040x700")
+    root.minsize(900, 600)
+    root.configure(bg=bg)
+    style = ttk.Style(root)
+    style.theme_use("clam")
+    style.layout(
+        "Clip.Vertical.TScrollbar",
+        [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})],
     )
-    detail.pack(anchor="w", padx=16)
-    shown = {"title": ""}
+    style.configure(
+        "Clip.Vertical.TScrollbar",
+        background="#3f3f46",
+        troughcolor=card,
+        bordercolor=card,
+        relief="flat",
+        width=8,
+    )
+    style.map("Clip.Vertical.TScrollbar", background=[("active", "#71717a")])
+
+    shell = tk.Frame(root, bg=bg)
+    shell.pack(fill="both", expand=True, padx=20, pady=20)
+    shell.columnconfigure(0, weight=1, uniform="col")
+    shell.columnconfigure(1, weight=1, uniform="col")
+    shell.rowconfigure(0, weight=1)
+
+    def round_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float, radius: float, **kwargs) -> int:
+        curve = max(0.0, min(radius, (x2 - x1) / 2, (y2 - y1) / 2))
+        points = [
+            x1 + curve, y1, x2 - curve, y1, x2, y1, x2, y1 + curve,
+            x2, y2 - curve, x2, y2, x2 - curve, y2, x1 + curve, y2,
+            x1, y2, x1, y2 - curve, x1, y1 + curve, x1, y1,
+        ]
+        return canvas.create_polygon(points, smooth=True, **kwargs)
+
+    class Card(tk.Frame):
+        def __init__(self, parent: tk.Widget, expand: bool = False) -> None:
+            super().__init__(parent, bg=bg, highlightthickness=0, bd=0)
+            self.expand = expand
+            self.radius = 18
+            self.face = (4, 3, 26, 24)
+            self._content_height = 0
+            self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=48, width=20)
+            self.canvas.pack(fill="both", expand=True)
+            self.body = tk.Frame(self.canvas, bg=card, highlightthickness=0, bd=0)
+            self.window = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
+            self.canvas.bind("<Configure>", self._draw)
+            if not expand:
+                self.body.bind("<Configure>", self._fit)
+
+        def _fit(self, _event: tk.Event | None = None) -> None:
+            needed = self.body.winfo_reqheight()
+            if needed < 1 or needed == self._content_height:
+                return
+            self._content_height = needed
+            left, top, _right, bottom = self.face
+            self.canvas.configure(height=needed + top + bottom + self.radius * 2)
+
+        def _draw(self, _event: tk.Event | None = None) -> None:
+            width = self.canvas.winfo_width()
+            height = self.canvas.winfo_height()
+            if width < 30 or height < 30:
+                return
+            left, top, right, bottom = self.face
+            x1, y1 = left, top
+            x2, y2 = width - right, height - bottom
+            if x2 - x1 < 40 or y2 - y1 < 24:
+                return
+            self.canvas.delete("shape")
+            for dx, dy, color in ((16, 18, "#050506"), (11, 12, "#08080a"), (6, 7, "#0c0c0f")):
+                round_rect(self.canvas, x1 + 2, y1 + 3, x2 + dx * 0.45, y2 + dy * 0.55, self.radius + 2, fill=color, outline="", tags="shape")
+            round_rect(self.canvas, x1, y1, x2, y2, self.radius, fill=card, outline=line, width=1, tags="shape")
+            inset = self.radius + 2
+            inner_w = x2 - x1 - inset * 2
+            inner_h = y2 - y1 - inset * 2
+            self.canvas.coords(self.window, x1 + inset, y1 + inset)
+            if self.expand:
+                self.canvas.itemconfigure(self.window, width=max(inner_w, 1), height=max(inner_h, 1))
+            else:
+                self.canvas.itemconfigure(self.window, width=max(inner_w, 1))
+            self.canvas.tag_lower("shape")
+
+    def scroller(parent: tk.Widget, hover: tk.Widget) -> tuple[tk.Frame, tk.Frame]:
+        outer = tk.Frame(parent, bg=card)
+        canvas = tk.Canvas(outer, bg=card, highlightthickness=0, bd=0, height=1, width=1)
+        inner = tk.Frame(canvas, bg=card)
+        window_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def fit(event: tk.Event) -> None:
+            canvas.itemconfigure(window_id, width=event.width)
+
+        def region(_event: tk.Event) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def wheel(event: tk.Event) -> None:
+            canvas.yview_scroll(int(-event.delta / 120), "units")
+
+        def reveal(_event: tk.Event | None = None) -> None:
+            canvas.bind_all("<MouseWheel>", wheel)
+
+        def conceal(_event: tk.Event | None = None) -> None:
+            canvas.unbind_all("<MouseWheel>")
+
+        canvas.bind("<Configure>", fit)
+        inner.bind("<Configure>", region)
+        hover.bind("<Enter>", reveal)
+        hover.bind("<Leave>", conceal)
+        canvas.pack(fill="both", expand=True)
+        return outer, inner
+
+    def heading(parent: tk.Widget, text: str, row: int) -> None:
+        tk.Label(parent, text=text, bg=card, fg=ink, font=("Segoe UI", 13)).grid(row=row, column=0, sticky="w", padx=4, pady=(2, 6))
+
+    def round_main() -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+
+            hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+            preference = ctypes.c_int(2)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(preference), ctypes.sizeof(preference))
+        except (AttributeError, OSError):
+            return
+
+    left = tk.Frame(shell, bg=bg)
+    left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+    left.rowconfigure(2, weight=1)
+    left.columnconfigure(0, weight=1)
+    right_col = tk.Frame(shell, bg=bg)
+    right_col.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
+    right_col.rowconfigure(0, weight=1)
+    right_col.rowconfigure(1, weight=3)
+    right_col.columnconfigure(0, weight=1)
+    right = Card(right_col, expand=True)
+    right.grid(row=0, column=0, sticky="nsew")
+    right.body.rowconfigure(1, weight=1)
+    right.body.columnconfigure(0, weight=1)
+    terminal_wrap = Card(left, expand=True)
+    terminal_wrap.grid(row=2, column=0, sticky="nsew", pady=(8, 0))
+    terminal_wrap.body.rowconfigure(1, weight=1)
+    terminal_wrap.body.columnconfigure(0, weight=1)
+    history_wrap = Card(right_col, expand=True)
+    history_wrap.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+    history_wrap.body.rowconfigure(1, weight=1)
+    history_wrap.body.columnconfigure(0, weight=1)
+
+    now = Card(left)
+    now.grid(row=0, column=0, sticky="ew")
+    status = tk.Label(now.body, text="Ready", bg=card, fg=accent, font=("Segoe UI", 11))
+    status.pack(anchor="w", padx=4, pady=(2, 0))
+    video = tk.Label(now.body, text="No video yet", bg=card, fg=ink, font=("Segoe UI", 18), wraplength=420, justify="left")
+    video.pack(anchor="w", padx=4, pady=(6, 0))
+    name = tk.Label(now.body, text="Name", bg=card, fg=ink, font=("Segoe UI", 13), cursor="hand2")
+    name.pack(anchor="w", padx=4, pady=(8, 0))
+    name_entry = tk.Entry(
+        now.body,
+        bg=track,
+        fg=ink,
+        insertbackground=ink,
+        relief="flat",
+        font=("Segoe UI", 13),
+        highlightthickness=1,
+        highlightbackground=line,
+        highlightcolor=accent,
+    )
+    marks = tk.Label(now.body, text="No marks yet", bg=card, fg=muted, font=("Segoe UI", 12))
+    marks.pack(anchor="w", padx=4, pady=(6, 0))
+    place = tk.Label(now.body, text="No location yet", bg=card, fg=link_color, font=("Segoe UI", 12), cursor="hand2", wraplength=420, justify="left")
+    place.pack(anchor="w", padx=4, pady=(6, 4))
+
+    bar_wrap = Card(left)
+    bar_wrap.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+    bar = tk.Canvas(bar_wrap.body, height=16, bg=card, highlightthickness=0)
+    bar.pack(fill="x", padx=4, pady=(4, 2))
+    bar_note = tk.Label(bar_wrap.body, text="", bg=card, fg=muted, font=("Segoe UI", 11))
+    bar_note.pack(anchor="w", padx=4, pady=(0, 2))
+
+    heading(right.body, "Queue", 0)
+    queue_scroll, queue_inner = scroller(right.body, right)
+    queue_scroll.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
+
+    heading(terminal_wrap.body, "Terminal", 0)
+    log_host = tk.Frame(terminal_wrap.body, bg=card)
+    log_host.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
+    log = tk.Text(
+        log_host,
+        bg=track,
+        fg="#d4d4d8",
+        font=("Cascadia Mono", 10),
+        wrap="word",
+        highlightthickness=0,
+        borderwidth=0,
+        padx=12,
+        pady=10,
+    )
+    log.pack(fill="both", expand=True)
+    log.configure(state="disabled")
+
+    def log_wheel(event: tk.Event) -> None:
+        log.yview_scroll(int(-event.delta / 120), "units")
+
+    def log_reveal(_event: tk.Event | None = None) -> None:
+        log.bind_all("<MouseWheel>", log_wheel)
+
+    def log_conceal(_event: tk.Event | None = None) -> None:
+        log.unbind_all("<MouseWheel>")
+
+    terminal_wrap.bind("<Enter>", log_reveal)
+    terminal_wrap.bind("<Leave>", log_conceal)
+
+    heading(history_wrap.body, "Previously downloaded", 0)
+    history_scroll, history_inner = scroller(history_wrap.body, history_wrap)
+    history_scroll.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
+    root.after(30, round_main)
+
+    shown = {"log": "", "queue": "", "history": "", "status": "", "editing": ""}
+    focus: dict = {}
+    phase = {"id": "", "since": 0.0}
+    motion = {"shown": 0.0, "target": 0.0, "label": ""}
+
+    def paint_bar(percent: float) -> None:
+        width = bar.winfo_width()
+        if width < 20:
+            return
+        height = 8
+        top = 4
+        bar.delete("all")
+        round_rect(bar, 0, top, width, top + height, height / 2, fill=track, outline="")
+        fill_width = width * min(max(percent, 0.0), 100.0) / 100
+        if fill_width <= 1:
+            return
+        round_rect(bar, 0, top, max(fill_width, height), top + height, height / 2, fill=accent, outline="")
+
+    def glide() -> None:
+        current_value = motion["shown"]
+        delta = motion["target"] - current_value
+        if abs(delta) < 0.15:
+            current_value = motion["target"]
+        else:
+            step = delta * 0.18
+            step = max(-1.15, min(1.15, step))
+            current_value += step
+        motion["shown"] = current_value
+        paint_bar(current_value)
+        if motion["label"]:
+            bar_note.configure(text=f"{motion['label']}    {current_value:.0f}%")
+        else:
+            bar_note.configure(text="")
+        root.after(16, glide)
+
+    def fill_cards(inner: tk.Frame, rows: list[dict], signature: str, key: str) -> None:
+        if signature == shown[key]:
+            return
+        shown[key] = signature
+        for child in inner.winfo_children():
+            child.destroy()
+        if not rows:
+            tk.Label(inner, text="Nothing here yet", bg=card, fg=muted, font=("Segoe UI", 11)).pack(anchor="w", padx=12, pady=12)
+            return
+        for row in rows:
+            block = tk.Frame(inner, bg=card)
+            block.pack(fill="x", padx=10, pady=(4, 0))
+            top = tk.Frame(block, bg=card)
+            top.pack(fill="x")
+            tk.Label(top, text=row.get("name") or "Clip", bg=card, fg=ink, font=("Segoe UI", 13)).pack(side="left")
+            tk.Label(top, text=marks_text(row.get("start") or "", row.get("end") or ""), bg=card, fg=accent, font=("Segoe UI", 11)).pack(side="right")
+            tk.Label(block, text=row.get("title") or "", bg=card, fg=muted, font=("Segoe UI", 11)).pack(anchor="w", pady=(2, 0))
+            target = row.get("path") or row.get("folder") or ""
+            loc = tk.Label(block, text=target or "Choose a folder", bg=card, fg=link_color, font=("Segoe UI", 11), cursor="hand2")
+            loc.pack(anchor="w", pady=(2, 0))
+            loc.bind("<Button-1>", lambda _e, item_id=row.get("id"), start=target: choose_location(str(item_id or ""), start))
+            tk.Frame(block, bg=line, height=1).pack(fill="x", pady=(10, 4))
+
+    def commit_name(_event: object | None = None) -> None:
+        if shown["editing"] != "name":
+            return
+        value = name_entry.get().strip()
+        shown["editing"] = ""
+        name_entry.pack_forget()
+        name.pack(anchor="w", padx=4, pady=(8, 0), before=marks)
+        if not value or not focus:
+            return
+        name.configure(text=value)
+        item_id = focus.get("id")
+        with queue_lock:
+            for item in pending:
+                if item["id"] == item_id:
+                    set_part_name(item, value)
+                    return
+            if current and current["id"] == item_id:
+                current["rename_to"] = value
+                set_part_name(current, value)
+                return
+        saved = load_history()
+        for record in saved:
+            if record.get("id") == item_id and record.get("path"):
+                try:
+                    record["path"] = rename_file(record["path"], value)
+                    record["name"] = value
+                    save_history()
+                except OSError:
+                    pass
+                shown["history"] = ""
+                return
+
+    def begin_name(_event: object | None = None) -> None:
+        if not focus or shown["editing"]:
+            return
+        shown["editing"] = "name"
+        name.pack_forget()
+        name_entry.delete(0, "end")
+        name_entry.insert(0, name.cget("text"))
+        name_entry.pack(anchor="w", fill="x", padx=4, pady=(8, 0), before=marks)
+        name_entry.focus_set()
+        name_entry.select_range(0, "end")
+
+    def choose_location(item_id: str, start: str) -> None:
+        if not item_id:
+            return
+        initial = Path(start) if start else Path.home() / "Downloads"
+        if initial.is_file() or not initial.exists():
+            initial = initial.parent if initial.parent.exists() else Path.home() / "Downloads"
+        chosen = filedialog.askdirectory(parent=root, initialdir=str(initial), title="Choose a folder", mustexist=False)
+        if not chosen:
+            return
+        apply_folder(item_id, chosen)
+        shown["queue"] = ""
+        shown["history"] = ""
+        if focus.get("id") == item_id:
+            place.configure(text=chosen, fg=link_color)
+
+    def choose_current(_event: object | None = None) -> None:
+        choose_location(str(focus.get("id") or ""), str(focus.get("path") or focus.get("folder") or ""))
+
+    name.bind("<Button-1>", begin_name)
+    name_entry.bind("<Return>", commit_name)
+    name_entry.bind("<FocusOut>", commit_name)
+    place.bind("<Button-1>", choose_current)
 
     def refresh() -> None:
-        title, body = describe(job_status(""))
-        status.configure(text=title)
-        detail.configure(text=body)
-        if title == "Saving…" and shown["title"] != "Saving…":
+        job = job_status("")
+        state_title, _body = describe(job if job.get("ok") else None)
+        clip = shown_clip(job)
+        if clip and shown["editing"] == "":
+            focus.clear()
+            focus.update(clip)
+            if clip.get("busy") and not (
+                job.get("ok")
+                and job.get("id") == clip.get("id")
+                and (job.get("status") == "done" or str((job.get("clips") or [{}])[0].get("state") or "") == "done")
+            ):
+                state_name = "Saving…"
+            elif clip.get("failed"):
+                state_name = "Not saved"
+            elif clip.get("done"):
+                state_name = "Saved"
+            else:
+                state_name = state_title
+            status.configure(text=state_name)
+            video.configure(text=clip.get("title") or "No video yet")
+            name.configure(text=clip.get("name") or "Name")
+            marks.configure(text=marks_text(clip.get("start") or "", clip.get("end") or "") or "No marks yet")
+            location = clip.get("path") or clip.get("folder") or "No location yet"
+            place.configure(text=location, fg=link_color if location != "No location yet" else muted)
+        elif not clip and shown["editing"] == "":
+            focus.clear()
+            status.configure(text="Ready")
+            video.configure(text="No video yet")
+            name.configure(text="Name")
+            marks.configure(text="No marks yet")
+            place.configure(text="No location yet", fg=muted)
+        clip_id = str((clip or {}).get("id") or "")
+        now = time.time()
+        if clip_id != phase["id"]:
+            phase["id"] = clip_id
+            phase["since"] = now
+            motion["shown"] = 0.0
+        percent, activity = stage_progress(job, clip, now - phase["since"])
+        motion["target"] = percent
+        motion["label"] = activity
+        rows = queue_rows()
+        signature = json.dumps([{k: row.get(k) for k in ("id", "name", "title", "start", "end", "folder")} for row in rows], ensure_ascii=False)
+        fill_cards(queue_inner, rows, signature, "queue")
+        saved = load_history()
+        past = json.dumps(saved, ensure_ascii=False)
+        fill_cards(history_inner, saved, past, "history")
+        lines = "\n".join(str(line) for line in (job.get("log") or [])) if job.get("ok") else ""
+        if lines != shown["log"]:
+            log.configure(state="normal")
+            log.delete("1.0", "end")
+            if lines:
+                log.insert("1.0", lines)
+                log.see("end")
+            log.configure(state="disabled")
+            shown["log"] = lines
+        if state_title == "Saving…" and shown["status"] != "Saving…":
             root.deiconify()
             root.lift()
-        shown["title"] = title
+        shown["status"] = state_title
         root.after(500, refresh)
 
     def close() -> None:
@@ -170,6 +872,7 @@ def run_window(server: ThreadingHTTPServer) -> None:
 
     root.protocol("WM_DELETE_WINDOW", close)
     refresh()
+    glide()
     root.mainloop()
 
 

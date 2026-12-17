@@ -1,5 +1,6 @@
 import importlib.util
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -120,10 +121,14 @@ def test_agent_save_opens_its_own_console(monkeypatch, tmp_path):
     spec.loader.exec_module(agent)
     started = {}
 
+    class Finished:
+        def poll(self):
+            return 0
+
     def fake_popen(args, **kwargs):
         started["args"] = list(args)
         started["flags"] = kwargs.get("creationflags") or 0
-        return None
+        return Finished()
 
     monkeypatch.setattr(agent, "HOST_DIR", tmp_path)
     monkeypatch.setattr(agent.native, "JOB_FILE", tmp_path / "job.json")
@@ -141,8 +146,12 @@ def test_agent_save_opens_its_own_console(monkeypatch, tmp_path):
         }
     )
     assert reply["ok"] is True
-    assert started["args"][-1] == "--console"
-    assert started["flags"] & subprocess.CREATE_NEW_CONSOLE
+    deadline = time.time() + 2
+    while time.time() < deadline and "args" not in started:
+        time.sleep(0.02)
+    assert "--console" not in started["args"]
+    assert started["flags"] & subprocess.CREATE_NO_WINDOW
+    assert started["flags"] & subprocess.CREATE_NEW_CONSOLE == 0
     assert (tmp_path / f"job-{reply['id']}.json").exists()
 
 

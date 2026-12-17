@@ -838,12 +838,22 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
         destination = folder / f"{stem} {number}{suffix}"
         number += 1
     used.add(str(destination).lower())
+    holding = PRESETS.get(ext, DOWNLOADS / "Clips")
+    holding.mkdir(parents=True, exist_ok=True)
+    if holding.resolve() == folder.resolve():
+        written = destination
+    else:
+        written = holding / destination.name
+        number = 2
+        while written.exists():
+            written = holding / f"{destination.stem} {number}{destination.suffix}"
+            number += 1
     start = clip["start"]
     end = clip["end"]
     whole = start is None and end is None
     if ext == "mp4" and whole:
-        shutil.copy2(source, destination)
-        return destination
+        shutil.copy2(source, written)
+        return deliver_clip(written, destination, job)
 
     span = None if end is None else end - (start or 0)
     if span and span > 0:
@@ -877,11 +887,22 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
         "-movflags",
         "+faststart",
     ]
-    args.append(str(destination))
+    args.append(str(written))
     code = run_command(args, job)
     job["cut_duration"] = None
-    if code != 0 or not destination.exists():
+    if code != 0 or not written.exists():
         raise RuntimeError("ffmpeg couldn't write that clip.")
+    return deliver_clip(written, destination, job)
+
+
+def deliver_clip(written: Path, destination: Path, job: dict) -> Path:
+    if written.resolve() == destination.resolve():
+        return destination
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with lock:
+        job["progress_text"] = "Moving the clip"
+        job.setdefault("log", []).append(f"Moving the clip -> {destination}")
+    shutil.move(str(written), str(destination))
     return destination
 
 
