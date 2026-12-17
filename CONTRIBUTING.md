@@ -14,10 +14,10 @@ py -3 -m pip install -e ".[dev]"
 ## Checks
 
 ```powershell
-py -3 -m py_compile server.py host\host.py
+py -3 -m py_compile server.py host\host.py host\agent.py
 py -3 -m pytest -q
 ruff check .
 ```
 
-Do not commit `_work/`, logs, compiled `*.exe` helpers, or Firefox profile
+Do not commit `_work/`, logs, `host/history.json`, compiled `*.exe` helpers, or Firefox profile
 folders. Rebuild helpers with `scripts/build-native-host.ps1`.

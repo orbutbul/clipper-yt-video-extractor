@@ -18,9 +18,11 @@ host/last_folder.txt
 host/server.pid
 host/job.json
 host/job-*.json
+host/history.json
 host/install-ok.txt
 host/ff-*/
 
 _work/
+scripts/_bench_out/
 *.part
 tests/live/output/
