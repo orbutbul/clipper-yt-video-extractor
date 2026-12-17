@@ -101,7 +101,6 @@ async function controlServer(action) {
   serverOff.disabled = true;
   serverRefresh.disabled = true;
   const phase = action === "refresh" ? "Restarting server…" : action === "on" ? "Starting server…" : "Stopping server…";
-  logToClipper("settings", `server ${action}`);
   paintServer(action === "off" ? false : await probeServer(), phase);
   setStatus(phase, "");
   try {

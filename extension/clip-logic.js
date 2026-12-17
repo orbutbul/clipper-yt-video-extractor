@@ -122,14 +122,6 @@ async function probeClipperServer() {
   }
 }
 
-function logToClipper(source, message, jobId) {
-  fetch(`${CLIPPER_SERVER}/api/log`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source: source || "ext", message: String(message || ""), job_id: jobId || "" }),
-  }).catch(() => {});
-}
-
 function stopClipperServer() {
   try {
     navigator.sendBeacon(`${CLIPPER_SERVER}/api/shutdown`);

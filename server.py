@@ -18,8 +18,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-import clipper_log
-
 HOST = "127.0.0.1"
 PORT = 8765
 ROOT = Path(__file__).resolve().parent
@@ -487,11 +485,6 @@ def remember(job: dict, text: str) -> None:
                     job["progress_text"] = "Finding the video…"
                 elif "[merger]" in lowered:
                     job["progress_text"] = "Merging video and audio"
-    noisy = text.startswith("frame=") or "out_time" in text
-    if not noisy:
-        clipper_log.write("yt-dlp", text, job.get("id") or "")
-
-
 def mark(job: dict, index: int, state: str, message: str, path: str = "") -> None:
     with lock:
         clip = job["clips"][index]
@@ -603,14 +596,11 @@ def kill_stray_downloads() -> None:
         if "server.py" in low and marker in low:
             continue
         if marker in low and ("yt_dlp" in low or "yt-dlp" in low or "ffmpeg" in low or "\\_work\\" in low):
-            clipper_log.write("queue", f"kill stray pid={pid} {proc['name']} {cmd[:180]}")
             subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(pid)],
                 capture_output=True,
                 creationflags=NO_WINDOW,
             )
-        elif "yt_dlp" in low and "download\\clipper" in low.replace("/", "\\"):
-            clipper_log.write("queue", f"other clipper still downloading pid={pid}")
 
 
 def kill_process(process: subprocess.Popen | None) -> None:
@@ -662,7 +652,6 @@ def stop_active_process() -> None:
 
 def terminate_server() -> None:
     global busy, current_job_id
-    clipper_log.write("server", "terminate requested")
     stop_active_process()
     with lock:
         busy = False
@@ -685,12 +674,6 @@ def terminate_server() -> None:
 
 def run_command(args: list[str], job: dict, idle_limit: float = 90.0) -> int:
     global active_process
-    started = time.perf_counter()
-    job_id = job.get("id") or ""
-    shown = " ".join(str(part) for part in args)
-    if len(shown) > 500:
-        shown = shown[:500] + "…"
-    clipper_log.write("cmd", f"start {shown}", job_id)
     process = subprocess.Popen(
         args,
         stdout=subprocess.PIPE,
@@ -721,11 +704,9 @@ def run_command(args: list[str], job: dict, idle_limit: float = 90.0) -> int:
                 line = lines.get(timeout=1)
             except Empty:
                 if not job_is_current(job):
-                    clipper_log.write("queue", "stop: job replaced", job_id)
                     kill_process(process)
                     return 1
                 if time.monotonic() - last_output > idle_limit:
-                    clipper_log.write("queue", f"stop: no output for {idle_limit:.0f}s", job_id)
                     kill_process(process)
                     return 1
                 continue
@@ -736,11 +717,6 @@ def run_command(args: list[str], job: dict, idle_limit: float = 90.0) -> int:
             if cleaned:
                 remember(job, cleaned)
         code = process.wait()
-        clipper_log.write(
-            "cmd",
-            f"exit {code} after {time.perf_counter() - started:.2f}s pid={process.pid}",
-            job_id,
-        )
         return code
     finally:
         with lock:
@@ -779,13 +755,7 @@ def download_source(url: str, kind: str, quality: str, work: Path, job: dict, cl
     duration = None
     if mode in {"auto", "hls"} and window is not None:
         duration = probe_url_seconds(url)
-        clipper_log.write("download", f"url duration={duration}", job.get("id") or "")
     method = choose_download_method(mode, window, duration)
-    clipper_log.write(
-        "download",
-        f"url={url} quality={quality} mode={mode} method={method} window={window}",
-        job.get("id") or "",
-    )
     if method == "hls":
         remember(job, "Downloading the marked span (HLS)…")
     attempts = download_arg_sets(quality, method, group)
@@ -793,7 +763,6 @@ def download_source(url: str, kind: str, quality: str, work: Path, job: dict, cl
     with download_gate:
         kill_stray_downloads()
         for index, extra in enumerate(attempts):
-            clipper_log.write("download", f"attempt {index + 1}/{len(attempts)}", job.get("id") or "")
             if index:
                 if method == "hls" and index == 2:
                     remember(job, "HLS clip download failed. Downloading the full video…")
@@ -851,11 +820,6 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
     start = clip["start"]
     end = clip["end"]
     whole = start is None and end is None
-    clipper_log.write(
-        "ffmpeg",
-        f"cut start={start} end={end} source={source.name} dest={destination.name}",
-        job.get("id") or "",
-    )
     if ext == "mp4" and whole:
         shutil.copy2(source, destination)
         return destination
@@ -937,9 +901,6 @@ def duration_of(path: Path) -> str:
 
 def run_job(job: dict) -> None:
     global busy, current_job_id
-    started = time.perf_counter()
-    job_id = job["id"]
-    clipper_log.write("job", f"begin clips={len(job['clips'])}", job_id)
     work = ROOT / "_work" / job["id"]
     work.mkdir(parents=True, exist_ok=True)
     grouped: dict[tuple[str, str, str], list[int]] = {}
@@ -969,12 +930,6 @@ def run_job(job: dict) -> None:
             length = probe_seconds(source)
             origin = section_origin(window, length)
             span_limit = (origin + length) if length is not None else None
-            size = source.stat().st_size if source.exists() else 0
-            clipper_log.write(
-                "download",
-                f"got {source.name} bytes={size} duration={length} origin={origin} window={window}",
-                job["id"],
-            )
             for index in indexes:
                 clip = job["clips"][index]
                 mark(job, index, "saving", "Saving the clip")
@@ -1023,11 +978,6 @@ def run_job(job: dict) -> None:
             job["error"] = str(error)
         remember(job, str(error))
     finally:
-        clipper_log.write(
-            "job",
-            f"end status={job.get('status')} error={job.get('error') or ''} after {time.perf_counter() - started:.2f}s",
-            job_id,
-        )
         shutil.rmtree(work, ignore_errors=True)
         with lock:
             if current_job_id == job["id"]:
@@ -1085,7 +1035,6 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(page)
             return
         if path == "/api/shutdown":
-            clipper_log.write("http", "GET /api/shutdown")
             self.send_json(200, {"ok": True})
             terminate_server()
             return
@@ -1117,12 +1066,7 @@ class Handler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, ValueError) as error:
             self.send_json(400, {"error": str(error)})
             return
-        if path == "/api/log":
-            clipper_log.write(str(data.get("source") or "ext"), str(data.get("message") or ""), str(data.get("job_id") or ""))
-            self.send_json(200, {"ok": True})
-            return
         if path == "/api/shutdown":
-            clipper_log.write("http", "POST /api/shutdown")
             self.send_json(200, {"ok": True})
             terminate_server()
             return
@@ -1179,15 +1123,6 @@ class Handler(BaseHTTPRequestHandler):
             if previous is not None and previous is not job:
                 abandon_job(previous, "Stopped so the new clip could start.")
                 stop_active_process()
-            clipper_log.write(
-                "http",
-                "POST /api/jobs "
-                + "; ".join(
-                    f"{clip.get('start')}-{clip.get('end')} {clip.get('quality')} {clip.get('name') or '(title)'}"
-                    for clip in clips
-                ),
-                job_id,
-            )
             threading.Thread(target=run_job, args=(job,), daemon=True).start()
             self.send_json(200, {"id": job_id})
             return
@@ -1281,7 +1216,6 @@ def main() -> None:
     except OSError:
         pass
     kill_stray_downloads()
-    clipper_log.write("server", f"listening {url} pid={os.getpid()} standby={standby}")
     atexit.register(lambda: PID_FILE.unlink(missing_ok=True))
     try:
         server.serve_forever()

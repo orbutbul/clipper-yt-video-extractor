@@ -11,8 +11,6 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-import clipper_log  # noqa: E402
 HEALTH = "http://127.0.0.1:8765/api/health"
 PID_FILE = Path(__file__).resolve().parent / "server.pid"
 
@@ -136,30 +134,24 @@ def main() -> None:
         send_message({"ok": False, "error": "Clipper didn't receive a start request."})
         return
     action = str(message.get("action") or "ensure")
-    clipper_log.write("host", f"native action={action}")
     try:
         if action == "status":
             send_message({"ok": True, "running": healthy()})
             return
         if action == "off":
             stop_server()
-            clipper_log.write("host", "stopped")
             send_message({"ok": True, "running": False})
             return
         if action == "refresh":
             stop_server()
-            clipper_log.write("host", "stopped for refresh")
             time.sleep(0.4)
             start_server()
-            clipper_log.write("host", "started after refresh")
             send_message({"ok": True, "running": healthy()})
             return
         if not healthy():
             start_server()
-            clipper_log.write("host", "started ensure")
         send_message({"ok": True, "running": True})
     except (OSError, subprocess.TimeoutExpired) as error:
-        clipper_log.write("host", f"error {error}")
         send_message({"ok": False, "running": healthy(), "error": str(error)})
 
 

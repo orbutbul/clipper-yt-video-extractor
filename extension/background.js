@@ -1,14 +1,6 @@
 const ext = globalThis.browser ?? globalThis.chrome;
 const SERVER = "http://127.0.0.1:8765";
 
-function logToClipper(source, message, jobId) {
-  fetch(`${SERVER}/api/log`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source: source || "ext", message: String(message || ""), job_id: jobId || "" }),
-  }).catch(() => {});
-}
-
 function updateBadge(message, sender) {
   if (!sender.tab) return;
   let text = "";
@@ -42,7 +34,6 @@ let nativeQueue = Promise.resolve();
 
 async function nativeHost(action) {
   const ms = 8000;
-  logToClipper("ext", `native ${action} begin`);
   const run = () =>
     withTimeout(
       ext.runtime.sendNativeMessage("com.clipper.host", { action }),
@@ -58,11 +49,9 @@ async function nativeHost(action) {
   await previous.catch(() => {});
   try {
     const reply = await run();
-    logToClipper("ext", `native ${action} ok running=${reply?.running}`);
     return reply;
   } catch (error) {
     const running = await serverUp();
-    logToClipper("ext", `native ${action} fail ${error.message} serverUp=${running}`);
     if (action === "off" && !running) return { ok: true, running: false };
     if ((action === "ensure" || action === "refresh") && running) return { ok: true, running: true };
     throw error;
@@ -185,7 +174,6 @@ async function pollJob(id) {
 }
 
 async function saveClip(clip) {
-  logToClipper("ext", `save click ${clip.start}-${clip.end} ${clip.quality} ${clip.name || clip.videoTitle || ""}`);
   await ext.storage.local.set({
     saveStatus: "Starting download…",
     saveKind: "",

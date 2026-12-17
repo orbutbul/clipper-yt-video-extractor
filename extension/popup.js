@@ -249,7 +249,6 @@ saveButton.addEventListener("click", async () => {
   saveButton.disabled = true;
   setStatus("Saving…", "");
   paintProgress(0, "Starting…");
-  logToClipper("popup", `save ${formatTime(current.inTime)}-${formatTime(current.outTime)} ${saveDefaults.quality}`);
   try {
     const name = await resolveClipName(nameEl.value.trim());
     const padded = applyPadding(current.inTime, current.outTime, saveDefaults.padBefore, saveDefaults.padAfter);
