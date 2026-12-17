@@ -7,6 +7,7 @@ import os
 import struct
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -179,25 +180,81 @@ def exists_payload(message: dict) -> dict:
     return {"ok": True, "exists": path.exists(), "path": str(path)}
 
 
+def pick_folder(initial: str) -> str:
+    start = Path(initial.strip().strip('"')) if initial.strip() else Path.home() / "Downloads"
+    if start.is_file() or not start.exists():
+        start = start.parent if start.parent.exists() else Path.home() / "Downloads"
+    result_path = HOST_DIR / f"browse-{uuid.uuid4().hex}.txt"
+    exe = Path(sys.executable)
+    pythonw = exe.with_name("pythonw.exe")
+    launcher = str(pythonw if pythonw.exists() else exe)
+    flags = 0
+    startup = None
+    if os.name == "nt":
+        flags = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+            | getattr(subprocess, "DETACHED_PROCESS", 0)
+        )
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = 1
+    try:
+        proc = subprocess.Popen(
+            [launcher, str(HOST_DIR / "pick_folder.py"), str(start), str(result_path)],
+            cwd=str(ROOT),
+            creationflags=flags,
+            startupinfo=startup,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline = time.time() + 300
+        while time.time() < deadline:
+            if result_path.exists():
+                break
+            if proc.poll() is not None:
+                time.sleep(0.2)
+                break
+            time.sleep(0.15)
+    finally:
+        picked = ""
+        if result_path.exists():
+            try:
+                picked = result_path.read_text(encoding="utf-8").strip()
+            except OSError:
+                picked = ""
+            try:
+                result_path.unlink()
+            except OSError:
+                pass
+    return picked
+
+
 def browse_payload(message: dict) -> dict:
-    initial = str(message.get("folder") or "")
-    chosen = subprocess.run(
-        [sys.executable, str(ROOT / "server.py"), "--browse", initial],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=NO_WINDOW,
-    )
-    if chosen.returncode != 0:
-        raise RuntimeError((chosen.stderr or "Couldn't open the folder menu.").strip())
-    picked = chosen.stdout.strip()
+    picked = pick_folder(str(message.get("folder") or ""))
     if picked:
         try:
             (HOST_DIR / "last_folder.txt").write_text(picked, encoding="utf-8")
         except OSError:
             pass
     return {"ok": True, "path": picked}
+
+
+def reveal_payload(message: dict) -> dict:
+    raw = str(message.get("path") or "").strip().strip('"')
+    if not raw:
+        raise ValueError("No file to open.")
+    target = Path(raw)
+    if target.is_file():
+        subprocess.Popen(["explorer", f"/select,{target}"], creationflags=NO_WINDOW)
+        return {"ok": True}
+    folder = target if target.is_dir() else target.parent
+    if not folder.exists():
+        raise ValueError("That file is gone.")
+    subprocess.Popen(["explorer", str(folder)], creationflags=NO_WINDOW)
+    return {"ok": True}
 
 
 def handle(message: dict) -> dict:
@@ -234,6 +291,8 @@ def handle(message: dict) -> dict:
         return exists_payload(message)
     if action == "browse":
         return browse_payload(message)
+    if action == "reveal":
+        return reveal_payload(message)
     return {"ok": False, "error": f"Unknown helper action {action}."}
 
 

@@ -1,4 +1,75 @@
+if (typeof importScripts === "function") {
+  importScripts("clip-logic.js");
+}
+
 const ext = globalThis.browser ?? globalThis.chrome;
+
+let savedWatch = null;
+
+function cleanTitle(title) {
+  return String(title || "")
+    .replace(/^\(\d+\)\s*/, "")
+    .replace(/\s[-–—]\s+YouTube(?:\s+Music)?$/i, "")
+    .trim();
+}
+
+function watchFromTab(tab) {
+  const href = tab?.url || "";
+  if (!isYouTubeUrl(href)) return null;
+  const videoId = youtubeVideoId(href);
+  if (!videoId) return null;
+  return {
+    videoId,
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+    title: cleanTitle(tab.title) || "YouTube video",
+    tabId: tab.id,
+  };
+}
+
+function commitWatch(watch) {
+  if (!watch?.url || !watch.videoId) return;
+  const prev = savedWatch;
+  if (
+    prev
+    && prev.videoId === watch.videoId
+    && prev.url === watch.url
+    && prev.title === watch.title
+    && prev.tabId === watch.tabId
+  ) {
+    if (watch.source) savedWatch = { ...prev, source: watch.source };
+    return;
+  }
+  savedWatch = watch;
+  ext.storage.local.set({ watch });
+}
+
+function rememberTab(tab) {
+  const watch = watchFromTab(tab);
+  if (!watch) return;
+  const pageTitle = savedWatch?.source === "page"
+    && savedWatch.videoId === watch.videoId
+    && savedWatch.tabId === watch.tabId;
+  if (pageTitle) {
+    watch.title = savedWatch.title;
+    watch.source = "page";
+  } else {
+    watch.source = "tab";
+  }
+  commitWatch(watch);
+}
+
+function rememberPage(message, tab) {
+  if (!message?.url || !tab) return;
+  const videoId = message.videoId || youtubeVideoId(message.url);
+  if (!videoId) return;
+  commitWatch({
+    videoId,
+    url: message.url,
+    title: message.title || cleanTitle(tab.title) || "YouTube video",
+    tabId: tab.id,
+    source: "page",
+  });
+}
 
 function updateBadge(message, sender) {
   if (!sender.tab) return;
@@ -35,6 +106,11 @@ async function nativeHost(action, extra = {}) {
       nativeTimeout(action),
       "The Clipper helper didn't answer. Reload the add-on, then try again.",
     );
+  if (action === "browse" || action === "reveal") {
+    const reply = await run();
+    if (reply?.ok === false && reply.error) throw new Error(reply.error);
+    return reply || { ok: false };
+  }
   let finish;
   const turn = new Promise((resolve) => {
     finish = resolve;
@@ -73,16 +149,6 @@ async function rememberFolder(path) {
   await ext.storage.local.set({ folder: path, customFolder: path });
 }
 
-async function recordSave(entry) {
-  const stored = await ext.storage.local.get(["recentSaves", "recentFolders"]);
-  const saves = [entry, ...(stored.recentSaves || [])].slice(0, 3);
-  const folder = String(entry.folder || "").trim();
-  const folders = folder
-    ? [folder, ...(stored.recentFolders || []).filter((item) => item !== folder)].slice(0, 3)
-    : stored.recentFolders || [];
-  await ext.storage.local.set({ recentSaves: saves, recentFolders: folders });
-}
-
 async function fileExists({ folder, name, format }) {
   const payload = await nativeHost("exists", { folder: folder || "", name: name || "", format: format || "mp4" });
   return { exists: !!payload.exists, path: payload.path || "" };
@@ -94,66 +160,14 @@ async function browseFolder(folder) {
   return { path: payload.path || "" };
 }
 
-async function ownedJob(id) {
-  const stored = await ext.storage.local.get("jobId");
-  return stored.jobId === id;
-}
-
-async function pollJob(id) {
-  for (;;) {
-    if (!(await ownedJob(id))) return { ok: true, replaced: true };
-    let job;
-    try {
-      job = await nativeHost("job", { id });
-    } catch (error) {
-      const message = failureText(error);
-      await ext.storage.local.set({ saveStatus: message, saveKind: "error", saveProgress: null, saveProgressText: "" });
-      return { error: message };
-    }
-    if (!(await ownedJob(id))) return { ok: true, replaced: true };
-    const saved = job.clips?.[0];
-    if (job.status === "running") {
-      await ext.storage.local.set({
-        saveStatus: job.progress_text || saved?.message || "Saving…",
-        saveKind: "",
-        saveProgress: job.progress ?? null,
-        saveProgressText: job.progress_text || saved?.message || "Saving…",
-      });
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      continue;
-    }
-    if (saved?.state === "done") {
-      const pending = (await ext.storage.local.get("pendingSave")).pendingSave;
-      if (pending) await recordSave({ ...pending, path: saved.path, folder: pending.folder });
-      await ext.storage.local.set({
-        saveStatus: saved.message,
-        saveKind: "ok",
-        pendingSave: null,
-        saveProgress: 100,
-        saveProgressText: saved.message,
-      });
-      return { ok: true, message: saved.message };
-    }
-    const message = saved?.message || job.error || "The clip wasn't saved.";
-    await ext.storage.local.set({ saveStatus: message, saveKind: "error", saveProgress: null, saveProgressText: "" });
-    return { ok: false, error: message };
-  }
-}
-
 async function saveClip(clip) {
-  await ext.storage.local.set({
-    saveStatus: "Starting download…",
-    saveKind: "",
-    saveProgress: 0,
-    saveProgressText: "Starting download…",
-  });
   const payload = await nativeHost("save", {
     clip: {
       url: clip.url,
       format: clip.format,
       quality: clip.quality,
       folder: clip.folder,
-      name_conflict: clip.name_conflict || "ask",
+      name_conflict: clip.name_conflict || "number",
       pad_before: clip.pad_before || 0,
       pad_after: clip.pad_after || 0,
       download_mode: clip.download_mode || "auto",
@@ -166,62 +180,42 @@ async function saveClip(clip) {
     customFolder: clip.folder,
     format: clip.format,
     quality: clip.quality,
-    jobId: payload.id,
-    pendingSave: {
-      name: clip.name || clip.videoTitle || "Untitled",
-      videoTitle: clip.videoTitle || "",
-      start: clip.start,
-      end: clip.end,
-      folder: clip.folder,
-    },
   });
-  return pollJob(payload.id);
-}
-
-async function resume() {
-  const stored = await ext.storage.local.get(["jobId", "saveKind"]);
-  if (!stored.jobId || stored.saveKind === "ok" || stored.saveKind === "error") return { ok: true };
-  return pollJob(stored.jobId);
+  return { ok: true, id: payload.id, message: "Download started." };
 }
 
 ext.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === "marks") {
     updateBadge(message, sender);
+    rememberPage(message, sender.tab);
     return;
   }
   if (message?.type === "browse") {
     return browseFolder(message.folder).catch((error) => ({ error: failureText(error) }));
   }
+  if (message?.type === "reveal") {
+    return nativeHost("reveal", { path: message.path || "" }).catch((error) => ({ error: failureText(error) }));
+  }
   if (message?.type === "exists") {
     return fileExists(message).catch((error) => ({ error: failureText(error) }));
   }
   if (message?.type === "save") {
-    return saveClip(message.clip).catch(async (error) => {
-      const text = failureText(error);
-      await ext.storage.local.set({ saveStatus: text, saveKind: "error" });
-      return { error: text };
-    });
+    return saveClip(message.clip).catch((error) => ({ error: failureText(error) }));
   }
-  if (message?.type === "resume") return resume();
   if (message?.type === "server") {
     return serverControl(message.action).catch((error) => ({ ok: false, error: failureText(error) }));
   }
 });
 
 async function serverControl(action) {
-  if (action === "status" || action === "on") {
+  if (action === "status") {
+    return { ok: true, ready: true, running: true };
+  }
+  if (action === "on") {
     const ready = await helperReady();
     return { ok: ready, ready, running: ready };
   }
   if (action === "refresh" || action === "off") {
-    await ext.storage.local.set({
-      jobId: "",
-      saveKind: "",
-      saveStatus: action === "refresh" ? "Stopped the download." : "",
-      saveProgress: null,
-      saveProgressText: "",
-      pendingSave: null,
-    });
     await nativeHost(action === "refresh" ? "refresh" : "off");
     const ready = await helperReady();
     return { ok: ready, ready, running: ready };
@@ -249,6 +243,28 @@ if (ext.windows?.onRemoved) {
     stopIfFirefoxClosed();
   });
 }
+
+if (ext.tabs?.onActivated) {
+  ext.tabs.onActivated.addListener(({ tabId }) => {
+    ext.tabs.get(tabId).then(rememberTab).catch(() => {});
+  });
+}
+
+if (ext.tabs?.onUpdated) {
+  ext.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (!tab.active) return;
+    if (!changeInfo.url && !changeInfo.title) return;
+    rememberTab(tab);
+  });
+}
+
+ext.storage.local.get("watch").then((stored) => {
+  if (!savedWatch && stored.watch?.url) savedWatch = stored.watch;
+}).finally(() => {
+  ext.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => {
+    if (tabs[0]) rememberTab(tabs[0]);
+  }).catch(() => {});
+});
 
 try {
   ext.action.setPopup({ popup: "popup.html" });

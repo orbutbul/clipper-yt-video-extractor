@@ -12,13 +12,27 @@ function clipSaveAllowed(inTime, outTime) {
 function youtubeVideoId(href) {
   try {
     const url = new URL(href);
-    if (url.pathname.startsWith("/shorts/")) {
-      const parts = url.pathname.split("/").filter(Boolean);
-      return parts[1] || "";
+    const host = url.hostname.replace(/^www\./i, "").toLowerCase();
+    if (host === "youtu.be") {
+      return url.pathname.split("/").filter(Boolean)[0] || "";
+    }
+    if (host !== "youtube.com" && !host.endsWith(".youtube.com")) return "";
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (parts[0] === "shorts" || parts[0] === "embed" || parts[0] === "live" || parts[0] === "v") {
+      return (parts[1] || "").split("&")[0];
     }
     return url.searchParams.get("v") || "";
   } catch {
     return "";
+  }
+}
+
+function isYouTubeUrl(href) {
+  try {
+    const host = new URL(href).hostname.replace(/^www\./i, "").toLowerCase();
+    return host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com");
+  } catch {
+    return false;
   }
 }
 

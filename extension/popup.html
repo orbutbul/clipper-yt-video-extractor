@@ -6,17 +6,7 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <header>
-    <p class="eyebrow">
-      <span>Clipper <span id="version">1.8.0</span></span>
-      <span class="server-chip" title="Clipper helper">
-        Helper
-        <span id="server-dot" class="dot off" aria-label="off"></span>
-        <button id="server-refresh" type="button">Refresh</button>
-      </span>
-    </p>
-    <h1 id="title">Open a YouTube video</h1>
-  </header>
+  <h1 id="title">Open a YouTube video</h1>
   <p id="marks">Press I for the start and O for the end.</p>
   <label>Name<input id="name" type="text" placeholder="Uses the video title if empty"></label>
   <label>Save to folder
@@ -25,23 +15,11 @@
       <button id="browse" type="button">Browse</button>
     </div>
   </label>
-  <p id="defaults" class="defaults"></p>
-  <div id="progress" class="progress" hidden>
-    <div class="progress-track"><div id="progress-bar"></div></div>
-    <p id="progress-label"></p>
-  </div>
+  <label>Format
+    <select id="format"></select>
+  </label>
   <p id="status"></p>
-  <div class="actions">
-    <button id="clear" type="button">Clear</button>
-    <button id="save" type="button">Save clip</button>
-  </div>
-  <div id="recent" class="history">
-    <p>Recent saves</p>
-    <ul id="recent-list"></ul>
-  </div>
-  <div class="footer">
-    <button id="settings" type="button">Settings</button>
-  </div>
+  <button id="save" type="button">Save clip</button>
   <script src="clip-logic.js"></script>
   <script src="theme.js"></script>
   <script src="popup.js"></script>

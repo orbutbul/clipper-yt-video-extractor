@@ -54,6 +54,50 @@ def test_host_save_starts_job_script(monkeypatch, tmp_path):
     assert (tmp_path / f"job-{reply['id']}.json").exists()
 
 
+def test_host_browse_starts_visible_picker(monkeypatch, tmp_path):
+    host = load_host()
+    started = {}
+    result = tmp_path / "picked.txt"
+    result.write_text(str(tmp_path), encoding="utf-8")
+
+    class FakeProc:
+        def poll(self):
+            return 0
+
+    def fake_popen(args, **kwargs):
+        started["args"] = list(args)
+        started["flags"] = kwargs.get("creationflags") or 0
+        dest = Path(args[3])
+        dest.write_text(str(tmp_path), encoding="utf-8")
+        return FakeProc()
+
+    monkeypatch.setattr(host, "HOST_DIR", tmp_path)
+    monkeypatch.setattr(host, "ROOT", tmp_path)
+    monkeypatch.setattr(host.subprocess, "Popen", fake_popen)
+    reply = host.handle({"action": "browse", "folder": str(tmp_path)})
+    assert reply["ok"] is True
+    assert reply["path"] == str(tmp_path)
+    assert started["args"][1].endswith("pick_folder.py")
+    assert started["flags"] & getattr(host.subprocess, "CREATE_NO_WINDOW", 0) == 0
+
+
+def test_host_reveal_opens_explorer(monkeypatch, tmp_path):
+    host = load_host()
+    opened = {}
+    file = tmp_path / "clip.mp4"
+    file.write_bytes(b"x")
+
+    def fake_popen(args, **kwargs):
+        opened["args"] = list(args)
+        return None
+
+    monkeypatch.setattr(host.subprocess, "Popen", fake_popen)
+    reply = host.handle({"action": "reveal", "path": str(file)})
+    assert reply["ok"] is True
+    assert opened["args"][0] == "explorer"
+    assert opened["args"][1].startswith("/select,")
+
+
 def test_clips_from_payload_reads_times(tmp_path):
     clips = server.clips_from_payload(
         [

@@ -3,11 +3,13 @@
   "name": "Clipper",
   "version": "1.8.0",
   "description": "Mark a start and end on a YouTube video, then save that clip with Clipper.",
-  "permissions": ["storage", "tabs", "nativeMessaging"],
+  "permissions": ["storage", "tabs", "scripting", "nativeMessaging"],
   "host_permissions": [
     "https://www.youtube.com/*",
     "https://youtube.com/*",
     "https://m.youtube.com/*",
+    "https://music.youtube.com/*",
+    "https://youtu.be/*",
     "http://127.0.0.1/*",
     "http://localhost/*"
   ],
@@ -18,7 +20,7 @@
     }
   },
   "background": {
-    "scripts": ["background.js"],
+    "scripts": ["clip-logic.js", "background.js"],
     "service_worker": "background.js"
   },
   "options_ui": {
@@ -46,7 +48,9 @@
       "matches": [
         "https://www.youtube.com/*",
         "https://youtube.com/*",
-        "https://m.youtube.com/*"
+        "https://m.youtube.com/*",
+        "https://music.youtube.com/*",
+        "https://youtu.be/*"
       ],
       "js": ["clip-logic.js", "content.js"],
       "css": ["content.css"],

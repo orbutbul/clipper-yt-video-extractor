@@ -265,7 +265,7 @@ DOWNLOAD_PERCENT = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
 FFMPEG_TIME = re.compile(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
 FFMPEG_OUT_MS = re.compile(r"out_time_ms=(\d+)")
 FFMPEG_OUT_US = re.compile(r"out_time_us=(\d+)")
-NAME_CONFLICTS = frozenset({"ask", "stop"})
+NAME_CONFLICTS = frozenset({"ask", "stop", "number"})
 
 
 def parse_download_percent(text: str) -> float | None:
@@ -380,7 +380,7 @@ def clean_entry(raw: dict, index: int) -> list[dict]:
     folder = resolve_folder(str(raw.get("folder") or PRESETS[kind]))
     policy = str(raw.get("name_conflict") or "ask").lower()
     if policy not in NAME_CONFLICTS:
-        raise ValueError(f"{label}: name conflict must be ask or stop.")
+        raise ValueError(f"{label}: name conflict must be ask, stop, or number.")
     try:
         download_mode = parse_download_mode(raw.get("download_mode"))
     except ValueError as error:

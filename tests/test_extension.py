@@ -62,6 +62,13 @@ def test_watch_url_video_id():
     assert eval_js('youtubeVideoId("https://www.youtube.com/watch?v=jNQXAC9IVRw")') == "jNQXAC9IVRw"
 
 
+def test_share_and_live_video_ids():
+    assert eval_js('youtubeVideoId("https://youtu.be/jNQXAC9IVRw")') == "jNQXAC9IVRw"
+    assert eval_js('youtubeVideoId("https://www.youtube.com/live/jNQXAC9IVRw")') == "jNQXAC9IVRw"
+    assert eval_js('youtubeVideoId("https://www.youtube.com/embed/jNQXAC9IVRw")') == "jNQXAC9IVRw"
+    assert eval_js('isYouTubeUrl("https://music.youtube.com/watch?v=jNQXAC9IVRw")') is True
+
+
 def test_apply_padding_js():
     assert eval_js("applyPadding(10, 20, 2, 3)") == {"start": 8, "end": 23}
 

@@ -1,3 +1,8 @@
+if (globalThis.__clipperContent) {
+  /* already injected into this tab */
+} else {
+globalThis.__clipperContent = true;
+
 const ext = globalThis.browser ?? globalThis.chrome;
 
 let videoId = "";
@@ -206,3 +211,4 @@ setInterval(() => {
   syncVideo(false);
   if (inTime != null || outTime != null) paint();
 }, 1000);
+}
