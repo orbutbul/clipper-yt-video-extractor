@@ -26,6 +26,7 @@ let saveDefaults = {
   padBefore: 0,
   padAfter: 0,
   nameConflict: "ask",
+  downloadMode: "auto",
 };
 
 function setStatus(text, kind) {
@@ -39,7 +40,8 @@ function paintDefaults() {
   const pads = [];
   if (saveDefaults.padBefore) pads.push(`-${saveDefaults.padBefore}s`);
   if (saveDefaults.padAfter) pads.push(`+${saveDefaults.padAfter}s`);
-  defaultsEl.textContent = `${kind}, ${quality}${pads.length ? ` (${pads.join(" / ")})` : ""}`;
+  const mode = downloadModeLabel(saveDefaults.downloadMode);
+  defaultsEl.textContent = `${kind}, ${quality}, ${mode}${pads.length ? ` (${pads.join(" / ")})` : ""}`;
 }
 
 function paintProgress(percent, text) {
@@ -158,6 +160,7 @@ function applyStored(stored) {
     padBefore: Number(stored.padBefore) || 0,
     padAfter: Number(stored.padAfter) || 0,
     nameConflict: stored.nameConflict === "stop" ? "stop" : "ask",
+    downloadMode: stored.downloadMode || "auto",
   };
   paintDefaults();
   if (folderEl && document.activeElement !== folderEl) folderEl.value = saveDefaults.folder;
@@ -173,8 +176,8 @@ ext.storage.onChanged.addListener((changes, area) => {
     });
   }
   if (changes.recentSaves) paintRecent(changes.recentSaves.newValue);
-  if (changes.format || changes.quality || changes.folder || changes.customFolder || changes.padBefore || changes.padAfter || changes.nameConflict) {
-    ext.storage.local.get(["folder", "customFolder", "format", "quality", "padBefore", "padAfter", "nameConflict"]).then(applyStored);
+  if (changes.format || changes.quality || changes.folder || changes.customFolder || changes.padBefore || changes.padAfter || changes.nameConflict || changes.downloadMode) {
+    ext.storage.local.get(["folder", "customFolder", "format", "quality", "downloadMode", "padBefore", "padAfter", "nameConflict"]).then(applyStored);
   }
 });
 
@@ -264,6 +267,7 @@ saveButton.addEventListener("click", async () => {
         pad_before: 0,
         pad_after: 0,
         name_conflict: saveDefaults.nameConflict,
+        download_mode: saveDefaults.downloadMode || "auto",
       },
     });
     if (result?.error) setStatus(result.error, "error");
@@ -304,7 +308,7 @@ async function restoreSettings() {
   } catch {
     paintServerDot(serverDot, false);
   }
-  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "saveStatus", "saveKind", "jobId", "recentSaves", "clipName", "padBefore", "padAfter", "nameConflict", "saveProgress", "saveProgressText"]);
+  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "downloadMode", "saveStatus", "saveKind", "jobId", "recentSaves", "clipName", "padBefore", "padAfter", "nameConflict", "saveProgress", "saveProgressText"]);
   if (stored.format && stored.format !== "mp4") stored.format = "mp4";
   applyStored(stored);
   nameEl.value = stored.clipName || "";

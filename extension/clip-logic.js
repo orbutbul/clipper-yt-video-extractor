@@ -40,6 +40,29 @@ const CLIPPER_FORMAT_LABELS = {
   mp4: "MP4 video",
 };
 
+const CLIPPER_DOWNLOAD_MODES = [
+  ["auto", "Auto"],
+  ["native", "Full video"],
+  ["hls", "HLS clip"],
+];
+
+function downloadModeLabel(mode) {
+  const match = CLIPPER_DOWNLOAD_MODES.find(([value]) => value === mode);
+  return match ? match[1] : "Auto";
+}
+
+function fillDownloadModeSelect(select, preferred) {
+  select.replaceChildren();
+  for (const [value, label] of CLIPPER_DOWNLOAD_MODES) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    select.append(option);
+  }
+  const chosen = CLIPPER_DOWNLOAD_MODES.some(([value]) => value === preferred) ? preferred : "auto";
+  select.value = chosen;
+}
+
 function fillQualitySelect(select, format, preferred) {
   const options = CLIPPER_QUALITY[format] || CLIPPER_QUALITY.mp4;
   select.replaceChildren();

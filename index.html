@@ -200,6 +200,7 @@
         url: card.querySelector('[name="url"]').value.trim(),
         format: card.querySelector('[name="format"]').value,
         quality: card.querySelector('[name="quality"]').value,
+        download_mode: card.querySelector('[name="download_mode"]').value || "auto",
         folder: card.querySelector('[name="folder"]').value.trim(),
         parts: [...card.querySelectorAll(".part")].map((part) => ({
           name: part.querySelector('[name="name"]').value.trim(),
@@ -245,6 +246,11 @@
           <div class="span-2"><span class="choice-label">Save to folder</span><div class="folder-row"><input name="folder" type="text" required aria-label="Save to folder"><button class="ghost browse" type="button">Browse</button></div></div>
           <label><span>File</span><select name="format"><option value="mp4">MP4 video</option></select></label>
           <label><span>Quality</span><select name="quality"></select></label>
+          <label><span>Download</span><select name="download_mode">
+            <option value="auto">Auto</option>
+            <option value="native">Full video</option>
+            <option value="hls">HLS clip</option>
+          </select></label>
         </div>
         <div class="parts-bar">
           <span class="choice-label">Parts of this video</span>
@@ -259,6 +265,7 @@
       const parts = card.querySelector(".parts");
       format.value = seed.format || "mp4";
       fillQuality(quality, format.value, seed.quality || defaultQuality(format.value));
+      card.querySelector('[name="download_mode"]').value = seed.download_mode || "auto";
       card.querySelector('[name="url"]').value = seed.url || "";
       folder.value = seed.folder || presets[format.value];
       const seedParts = seed.parts && seed.parts.length ? seed.parts : [{}];

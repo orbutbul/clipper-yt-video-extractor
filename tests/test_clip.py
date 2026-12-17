@@ -131,6 +131,60 @@ def test_clamp_span_caps_end():
     assert end == 19.0
 
 
+def test_choose_download_auto_short_video_is_native():
+    window = (30.0, 40.0)
+    assert server.choose_download_method("auto", window, 136.0) == "native"
+
+
+def test_choose_download_auto_long_video_short_clip_is_hls():
+    window = (900.0, 910.0)
+    assert server.choose_download_method("auto", window, 2926.0) == "hls"
+
+
+def test_choose_download_auto_long_video_long_clip_is_native():
+    window = (0.0, 120.0)
+    assert server.choose_download_method("auto", window, 2926.0) == "native"
+
+
+def test_choose_download_native_never_hls():
+    window = (900.0, 910.0)
+    assert server.choose_download_method("native", window, 2926.0) == "native"
+
+
+def test_choose_download_hls_forced():
+    window = (30.0, 40.0)
+    assert server.choose_download_method("hls", window, 136.0) == "hls"
+
+
+def test_choose_download_missing_duration_is_native():
+    assert server.choose_download_method("auto", (30.0, 33.0), None) == "native"
+
+
+def test_download_arg_sets_hls_includes_sections_then_native():
+    clips = [{"start": 10.0, "end": 20.0}]
+    sets = server.download_arg_sets("1080", "hls", clips)
+    assert sets[0][0] == "-f"
+    assert "-S" in sets[0] and "proto:m3u8" in sets[0]
+    assert "--download-sections" in sets[0]
+    assert "-S" not in sets[2]
+
+
+def test_clean_entry_defaults_download_mode_auto(tmp_path):
+    clips = server.clean_entry(
+        {
+            "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "format": "mp4",
+            "quality": "480",
+            "folder": str(tmp_path),
+            "name": "whole",
+            "start": "",
+            "end": "",
+        },
+        0,
+    )
+    assert clips[0]["download_mode"] == "auto"
+
+
 def test_download_range_covers_marked_span():
     args = server.download_range([{"start": 10.0, "end": 20.0}])
     assert args[0] == "--download-sections"
@@ -155,6 +209,12 @@ def test_log_has_403():
 def test_parse_download_percent():
     assert server.parse_download_percent("[download]  45.2% of 10MiB") == 45.2
     assert server.parse_download_percent("Saved clip.mp4") is None
+
+
+def test_parse_ffmpeg_seconds():
+    assert server.parse_ffmpeg_seconds("frame= 10 time=00:00:04.20 bitrate=100kbits/s") == 4.2
+    assert abs(server.parse_ffmpeg_seconds("out_time_us=2500000") - 2.5) < 0.001
+    assert server.parse_ffmpeg_seconds("Saved clip.mp4") is None
 
 
 def test_clean_entry_applies_padding(tmp_path):

@@ -2,6 +2,7 @@ const ext = globalThis.browser ?? globalThis.chrome;
 
 const formatEl = document.querySelector("#format");
 const qualityEl = document.querySelector("#quality");
+const downloadModeEl = document.querySelector("#download-mode");
 const folderEl = document.querySelector("#folder");
 const browseButton = document.querySelector("#browse");
 const statusEl = document.querySelector("#status");
@@ -28,6 +29,7 @@ function persist() {
   ext.storage.local.set({
     format,
     quality,
+    downloadMode: downloadModeEl.value || "auto",
     folder,
     customFolder: folder && folder !== preset ? folder : "",
     padBefore: Number(padBeforeEl.value) || 0,
@@ -140,6 +142,7 @@ formatEl.addEventListener("change", () => {
 });
 
 qualityEl.addEventListener("change", persist);
+downloadModeEl.addEventListener("change", persist);
 folderEl.addEventListener("change", persist);
 folderEl.addEventListener("blur", persist);
 padBeforeEl.addEventListener("change", persist);
@@ -176,6 +179,7 @@ ext.storage.onChanged.addListener((changes, area) => {
     fillQualitySelect(qualityEl, formatEl.value, qualityEl.value || defaultQuality(formatEl.value));
   }
   if (changes.quality?.newValue) qualityEl.value = changes.quality.newValue;
+  if (changes.downloadMode?.newValue) downloadModeEl.value = changes.downloadMode.newValue;
   if (changes.recentFolders) paintFolders(changes.recentFolders.newValue);
 });
 
@@ -190,9 +194,10 @@ async function restore() {
   } catch {
     serverDown = true;
   }
-  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "recentFolders", "padBefore", "padAfter", "nameConflict"]);
+  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "downloadMode", "recentFolders", "padBefore", "padAfter", "nameConflict"]);
   formatEl.value = "mp4";
   fillQualitySelect(qualityEl, formatEl.value, stored.quality || defaultQuality(formatEl.value));
+  fillDownloadModeSelect(downloadModeEl, stored.downloadMode || "auto");
   folderEl.value = stored.customFolder || stored.folder || CLIPPER_PRESETS[formatEl.value];
   padBeforeEl.value = String(Number(stored.padBefore) || 0);
   padAfterEl.value = String(Number(stored.padAfter) || 0);

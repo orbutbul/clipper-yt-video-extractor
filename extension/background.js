@@ -205,6 +205,7 @@ async function saveClip(clip) {
         name_conflict: clip.name_conflict || "ask",
         pad_before: clip.pad_before || 0,
         pad_after: clip.pad_after || 0,
+        download_mode: clip.download_mode || "auto",
         parts: [{ name: clip.name, start: clip.start, end: clip.end }],
       }],
     }),

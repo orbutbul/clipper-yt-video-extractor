@@ -42,6 +42,13 @@ def default_quality(kind: str) -> str:
 
 def quality_allowed(kind: str, quality: str) -> bool:
     return kind == "mp4" and quality in VIDEO_FORMATS
+
+
+DOWNLOAD_MODES = frozenset({"auto", "native", "hls"})
+LONG_VIDEO_S = 10 * 60
+HLS_CLIP_MAX_S = 45.0
+HLS_CLIP_RATIO = 0.08
+PLAYER_FALLBACK = ["--extractor-args", "youtube:player_client=tv,android_vr,web"]
 MAX_CLIPS = 40
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HIDDEN_BIN = ROOT / "hidden-bin"
@@ -97,6 +104,81 @@ def download_range(clips: list[dict]) -> list[str]:
     begin, finish = window
     span = f"*{begin:.3f}-inf" if finish is None else f"*{begin:.3f}-{finish:.3f}"
     return ["--download-sections", span]
+
+
+def parse_download_mode(raw) -> str:
+    mode = str(raw or "auto").strip().lower()
+    aliases = {
+        "full": "native",
+        "native_full": "native",
+        "always": "native",
+        "hls_sections": "hls",
+        "hls-clip": "hls",
+    }
+    mode = aliases.get(mode, mode)
+    if mode not in DOWNLOAD_MODES:
+        raise ValueError("Download mode must be auto, native, or hls.")
+    return mode
+
+
+def window_length(window: tuple[float, float | None] | None) -> float | None:
+    if window is None:
+        return None
+    begin, finish = window
+    if finish is None:
+        return None
+    return max(0.0, finish - begin)
+
+
+def choose_download_method(
+    mode: str, window: tuple[float, float | None] | None, duration: float | None
+) -> str:
+    if mode == "native":
+        return "native"
+    want_hls = mode == "hls"
+    if mode == "auto":
+        span = window_length(window)
+        want_hls = (
+            window is not None
+            and duration is not None
+            and duration > LONG_VIDEO_S
+            and span is not None
+            and 0 < span <= HLS_CLIP_MAX_S
+            and span / duration <= HLS_CLIP_RATIO
+        )
+    if want_hls and window is not None:
+        return "hls"
+    return "native"
+
+
+def download_arg_sets(quality: str, method: str, clips: list[dict] | None) -> list[list[str]]:
+    fmt = ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
+    hls = ["-S", "proto:m3u8", *download_range(clips or [])]
+    if method == "hls":
+        return [fmt + hls, fmt + hls + PLAYER_FALLBACK, fmt, fmt + PLAYER_FALLBACK]
+    return [fmt, fmt + PLAYER_FALLBACK]
+
+
+def probe_url_seconds(url: str) -> float | None:
+    try:
+        result = subprocess.run(
+            yt_dlp_command("--print", "%(duration)s", "--skip-download", url),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=40,
+            **hidden_kwargs(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    text = (result.stdout or "").strip().splitlines()
+    if not text:
+        return None
+    try:
+        return float(text[-1])
+    except ValueError:
+        return None
 
 
 def section_origin(window: tuple[float, float | None] | None, file_len: float | None) -> float:
@@ -181,6 +263,9 @@ def resolve_span(start_raw: str, end_raw: str, label: str) -> tuple[float | None
 
 
 DOWNLOAD_PERCENT = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
+FFMPEG_TIME = re.compile(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
+FFMPEG_OUT_MS = re.compile(r"out_time_ms=(\d+)")
+FFMPEG_OUT_US = re.compile(r"out_time_us=(\d+)")
 NAME_CONFLICTS = frozenset({"ask", "stop"})
 
 
@@ -189,6 +274,21 @@ def parse_download_percent(text: str) -> float | None:
     if not match:
         return None
     return float(match.group(1))
+
+
+def parse_ffmpeg_seconds(text: str) -> float | None:
+    match = FFMPEG_OUT_US.search(text or "")
+    if match:
+        return int(match.group(1)) / 1_000_000
+    match = FFMPEG_OUT_MS.search(text or "")
+    if match:
+        value = int(match.group(1))
+        return value / 1_000_000 if value > 10_000_000 else value / 1000
+    match = FFMPEG_TIME.search(text or "")
+    if not match:
+        return None
+    hours, minutes, seconds = match.groups()
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
 
 def parse_padding(raw: dict) -> tuple[float, float]:
@@ -282,6 +382,10 @@ def clean_entry(raw: dict, index: int) -> list[dict]:
     policy = str(raw.get("name_conflict") or "ask").lower()
     if policy not in NAME_CONFLICTS:
         raise ValueError(f"{label}: name conflict must be ask or stop.")
+    try:
+        download_mode = parse_download_mode(raw.get("download_mode"))
+    except ValueError as error:
+        raise ValueError(f"{label}: {error}") from error
     pad_before, pad_after = parse_padding(raw)
     parts = raw.get("parts")
     if not isinstance(parts, list):
@@ -306,6 +410,7 @@ def clean_entry(raw: dict, index: int) -> list[dict]:
             "folder": folder,
             "name": str(part.get("name") or "").strip(),
             "name_conflict": policy,
+            "download_mode": download_mode,
             "pad_before": pad_before,
             "pad_after": pad_after,
             "state": "queued",
@@ -367,7 +472,12 @@ def remember(job: dict, text: str) -> None:
             job["progress"] = percent
             job["progress_text"] = f"Downloading {percent:.0f}%"
         else:
-            if job.get("progress") is None:
+            cut = job.get("cut_duration")
+            elapsed = parse_ffmpeg_seconds(text)
+            if cut and elapsed is not None and cut > 0:
+                job["progress"] = min(100.0, max(0.0, elapsed / cut * 100.0))
+                job["progress_text"] = "Saving the clip"
+            elif job.get("progress") is None:
                 job["progress"] = 0
             if not job.get("progress"):
                 lowered = text.lower()
@@ -375,7 +485,11 @@ def remember(job: dict, text: str) -> None:
                     job["progress_text"] = "Downloading the clip"
                 elif "[youtube]" in lowered or "extracting" in lowered:
                     job["progress_text"] = "Finding the video…"
-    clipper_log.write("yt-dlp", text, job.get("id") or "")
+                elif "[merger]" in lowered:
+                    job["progress_text"] = "Merging video and audio"
+    noisy = text.startswith("frame=") or "out_time" in text
+    if not noisy:
+        clipper_log.write("yt-dlp", text, job.get("id") or "")
 
 
 def mark(job: dict, index: int, state: str, message: str, path: str = "") -> None:
@@ -659,24 +773,32 @@ def video_title(url: str) -> str:
 
 def download_source(url: str, kind: str, quality: str, work: Path, job: dict, clips: list[dict] | None = None) -> Path:
     target = work / ("source.%(ext)s")
-    format_args = ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
-    range_args = download_range(clips or [])
+    group = clips or []
+    window = download_window(group)
+    mode = parse_download_mode((group[0].get("download_mode") if group else None) or "auto")
+    duration = None
+    if mode in {"auto", "hls"} and window is not None:
+        duration = probe_url_seconds(url)
+        clipper_log.write("download", f"url duration={duration}", job.get("id") or "")
+    method = choose_download_method(mode, window, duration)
     clipper_log.write(
         "download",
-        f"url={url} quality={quality} range={' '.join(range_args) or 'full'}",
+        f"url={url} quality={quality} mode={mode} method={method} window={window}",
         job.get("id") or "",
     )
-    attempts = [
-        format_args + range_args,
-        format_args + range_args + ["--extractor-args", "youtube:player_client=tv,android_vr,web"],
-    ]
+    if method == "hls":
+        remember(job, "Downloading the marked span (HLS)…")
+    attempts = download_arg_sets(quality, method, group)
     last_detail = ""
     with download_gate:
         kill_stray_downloads()
         for index, extra in enumerate(attempts):
             clipper_log.write("download", f"attempt {index + 1}/{len(attempts)}", job.get("id") or "")
             if index:
-                remember(job, "YouTube blocked that stream. Trying another way…")
+                if method == "hls" and index == 2:
+                    remember(job, "HLS clip download failed. Downloading the full video…")
+                else:
+                    remember(job, "YouTube blocked that stream. Trying another way…")
                 time.sleep(1.5)
                 clear_ytdlp_cache()
                 kill_stray_downloads()
@@ -691,7 +813,8 @@ def download_source(url: str, kind: str, quality: str, work: Path, job: dict, cl
                 (line for line in reversed(job.get("log") or []) if line and not line.startswith("[download]")),
                 "",
             )
-            if not log_has_403(job):
+            hls_retry = method == "hls" and index < 2
+            if not hls_retry and not log_has_403(job):
                 break
         else:
             code = 1
@@ -737,7 +860,10 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
         shutil.copy2(source, destination)
         return destination
 
-    args = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+    span = None if end is None else end - (start or 0)
+    if span and span > 0:
+        job["cut_duration"] = span
+    args = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-stats", "-progress", "pipe:1"]
     if start:
         preroll = min(3.0, start)
         args += ["-ss", f"{start - preroll:.3f}"]
@@ -768,6 +894,7 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
     ]
     args.append(str(destination))
     code = run_command(args, job)
+    job["cut_duration"] = None
     if code != 0 or not destination.exists():
         raise RuntimeError("ffmpeg couldn't write that clip.")
     return destination

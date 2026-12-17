@@ -69,3 +69,9 @@ def test_apply_padding_js():
 def test_settings_quality_options_are_native_mp4():
     assert eval_js("Object.keys(CLIPPER_QUALITY)") == ["mp4"]
     assert eval_js("defaultQuality('mp4')") == "1080"
+
+
+def test_download_mode_labels():
+    assert eval_js("CLIPPER_DOWNLOAD_MODES.map((row) => row[0])") == ["auto", "native", "hls"]
+    assert eval_js('downloadModeLabel("auto")') == "Auto"
+    assert eval_js('downloadModeLabel("native")') == "Full video"
