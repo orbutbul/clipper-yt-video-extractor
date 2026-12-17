@@ -172,6 +172,27 @@ ext.storage.onChanged.addListener((changes, area) => {
   loadState();
 });
 
+function jobLine(job) {
+  const clip = job?.clips?.[0];
+  const busy = job?.status === "running" || ["queued", "downloading", "saving"].includes(clip?.state);
+  if (busy) return { text: clip?.message || "Saving…", kind: "" };
+  if (clip?.state === "done" || job?.status === "done") return { text: clip?.message || "Saved.", kind: "ok" };
+  return { text: clip?.message || job?.error || "The clip wasn't saved.", kind: "error" };
+}
+
+async function showSavedJob() {
+  const stored = await ext.storage.local.get("jobId");
+  if (!stored.jobId) return;
+  try {
+    const job = await ext.runtime.sendMessage({ type: "job", id: stored.jobId });
+    if (!job || job.error || job.ok === false) return;
+    const line = jobLine(job);
+    setStatus(line.text, line.kind);
+  } catch {
+    /* The helper had nothing to report. */
+  }
+}
+
 async function restore() {
   const stored = await ext.storage.local.get(["folder", "customFolder", "format", "clipName"]);
   const format = stored.format && CLIPPER_FORMAT_LABELS[stored.format] ? stored.format : "mp4";
@@ -179,6 +200,7 @@ async function restore() {
   folderEl.value = stored.customFolder || stored.folder || CLIPPER_PRESETS[format];
   nameEl.value = stored.clipName || "";
   await loadState();
+  await showSavedJob();
 }
 
 restore();

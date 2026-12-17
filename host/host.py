@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 HOST_DIR = Path(__file__).resolve().parent
 JOB_FILE = HOST_DIR / "job.json"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# True opens a console for the download script. Set this to False to hide it again.
+SHOW_DOWNLOAD_CONSOLE = True
 
 
 def read_message() -> dict | None:
@@ -148,20 +150,34 @@ def start_job(clips: list) -> dict:
     )
     exe = Path(sys.executable)
     pythonw = exe.with_name("pythonw.exe")
-    launcher = str(pythonw if pythonw.exists() else exe)
-    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW
-    flags |= getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
-    log_path = HOST_DIR / "server.log"
-    log = open(log_path, "a", encoding="utf-8")
-    subprocess.Popen(
-        [launcher, str(ROOT / "server.py"), "--job", str(request_path)],
-        cwd=str(ROOT),
-        creationflags=flags,
-        close_fds=True,
-        stdin=subprocess.DEVNULL,
-        stdout=log,
-        stderr=log,
-    )
+    console_python = exe if exe.name.lower() != "pythonw.exe" else exe.with_name("python.exe")
+    new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    if SHOW_DOWNLOAD_CONSOLE and new_console:
+        launcher = str(console_python if console_python.exists() else exe)
+        command = [launcher, "-u", str(ROOT / "server.py"), "--job", str(request_path), "--console"]
+        flags = new_console | subprocess.CREATE_NEW_PROCESS_GROUP
+        flags |= getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+        subprocess.Popen(
+            command,
+            cwd=str(ROOT),
+            creationflags=flags,
+            close_fds=False,
+        )
+    else:
+        launcher = str(pythonw if pythonw.exists() else exe)
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW
+        flags |= getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+        log_path = HOST_DIR / "server.log"
+        log = open(log_path, "a", encoding="utf-8")
+        subprocess.Popen(
+            [launcher, str(ROOT / "server.py"), "--job", str(request_path)],
+            cwd=str(ROOT),
+            creationflags=flags,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+        )
     return {"ok": True, "id": job_id}
 
 

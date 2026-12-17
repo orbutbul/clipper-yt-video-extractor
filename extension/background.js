@@ -180,6 +180,7 @@ async function saveClip(clip) {
     customFolder: clip.folder,
     format: clip.format,
     quality: clip.quality,
+    jobId: payload.id,
   });
   return { ok: true, id: payload.id, message: "Download started." };
 }
@@ -201,6 +202,9 @@ ext.runtime.onMessage.addListener((message, sender) => {
   }
   if (message?.type === "save") {
     return saveClip(message.clip).catch((error) => ({ error: failureText(error) }));
+  }
+  if (message?.type === "job") {
+    return nativeHost("job", { id: message.id || "" }).catch((error) => ({ error: failureText(error) }));
   }
   if (message?.type === "server") {
     return serverControl(message.action).catch((error) => ({ ok: false, error: failureText(error) }));

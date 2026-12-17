@@ -49,6 +49,7 @@ HLS_CLIP_RATIO = 0.08
 PLAYER_FALLBACK = ["--extractor-args", "youtube:player_client=tv,android_vr,web"]
 MAX_CLIPS = 40
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+console_output = False
 HIDDEN_BIN = ROOT / "hidden-bin"
 PID_FILE = ROOT / "host" / "server.pid"
 JOB_FILE = ROOT / "host" / "job.json"
@@ -497,6 +498,8 @@ def remember(job: dict, text: str) -> None:
                 elif "[merger]" in lowered:
                     job["progress_text"] = "Merging video and audio"
     persist_job(job)
+    if console_output and text:
+        print(text, flush=True)
 
 
 def mark(job: dict, index: int, state: str, message: str, path: str = "") -> None:
@@ -507,6 +510,8 @@ def mark(job: dict, index: int, state: str, message: str, path: str = "") -> Non
         if path:
             clip["path"] = path
     persist_job(job)
+    if console_output and message:
+        print(message, flush=True)
 
 
 def real_node_dir() -> Path | None:
@@ -1060,8 +1065,19 @@ def run_job_file(path: Path) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
     clips = clips_from_payload(list(data.get("clips") or []))
     job = make_job(clips, str(data.get("id") or ""))
+    if console_output:
+        print("Clipper is downloading this clip.", flush=True)
     begin_job(job)
     run_job(job)
+    if console_output:
+        status = str(job.get("status") or "")
+        error = str(job.get("error") or "")
+        print(f"Finished: {status} {error}".rstrip(), flush=True)
+        print("Press Enter to close this window.", flush=True)
+        try:
+            input()
+        except EOFError:
+            pass
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1229,6 +1245,8 @@ def main() -> None:
         sys.stdout.write(open_dialog(sys.argv[2] if len(sys.argv) > 2 else ""))
         return
     if len(sys.argv) > 2 and sys.argv[1] == "--job":
+        global console_output
+        console_output = "--console" in sys.argv
         run_job_file(Path(sys.argv[2]))
         return
     standby = len(sys.argv) > 1 and sys.argv[1] == "--standby"
