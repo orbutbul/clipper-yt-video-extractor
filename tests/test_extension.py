@@ -73,12 +73,67 @@ def test_apply_padding_js():
     assert eval_js("applyPadding(10, 20, 2, 3)") == {"start": 8, "end": 23}
 
 
-def test_settings_quality_options_are_native_mp4():
-    assert eval_js("Object.keys(CLIPPER_QUALITY)") == ["mp4"]
-    assert eval_js("defaultQuality('mp4')") == "1080"
+def test_settings_quality_options_include_mp4_and_mp3():
+    assert eval_js("Object.keys(CLIPPER_QUALITY)") == ["mp4", "mp3"]
+    assert eval_js("defaultQuality('mp4')") == "best"
+    assert eval_js("defaultQuality('mp3')") == "best"
+    assert eval_js("CLIPPER_QUALITY.mp4[0][0]") == "best"
+    assert eval_js("CLIPPER_FORMAT_LABELS.mp4") == "MP4 video"
+    assert eval_js("CLIPPER_FORMAT_LABELS.mp3") == "MP3 audio"
+    assert eval_js("clipSaveChoices()[0]") == ["mp4:best", "MP4 video, best quality"]
+    assert eval_js("clipSaveChoices().map((row) => row[0])") == [
+        "mp4:best",
+        "mp4:1080",
+        "mp4:720",
+        "mp4:480",
+        "mp3:best",
+        "mp3:320",
+        "mp3:192",
+        "mp3:128",
+    ]
+    assert eval_js('parseClipChoice("mp3:192")') == {"format": "mp3", "quality": "192"}
 
 
 def test_download_mode_labels():
     assert eval_js("CLIPPER_DOWNLOAD_MODES.map((row) => row[0])") == ["auto", "native", "hls"]
     assert eval_js('downloadModeLabel("auto")') == "Auto"
     assert eval_js('downloadModeLabel("native")') == "Full video"
+
+
+def test_blank_folder_stays_blank():
+    assert eval_js('clipSaveFolder("")') == ""
+    assert eval_js('clipSaveFolder("   ")') == ""
+    assert eval_js('clipSaveFolder("C:\\\\Users\\\\Or\\\\Downloads\\\\Clips")') == ""
+    assert eval_js('clipSaveFolder("../clips/")') == ""
+    assert eval_js('clipSaveFolder("D:\\\\Clips")') == "D:\\Clips"
+    assert eval_js('clipDisplayFolder("")') == "../clips/"
+
+
+def test_blank_folder_uses_project_default():
+    assert eval_js('clipFolderPath("", "C:\\\\proj\\\\clips")') == "C:\\proj\\clips"
+    assert eval_js('clipFolderPath("D:\\\\Clips", "C:\\\\proj\\\\clips")') == "D:\\Clips"
+    assert eval_js('clipFolderPath("../clips/", "../clips/")') == ""
+
+
+def test_mark_keys_default_and_reject_duplicates():
+    assert eval_js("clipMarkKeys({})") == {"inKey": "i", "outKey": "o"}
+    assert eval_js('clipMarkKeys({"markInKey": "A", "markOutKey": "s"})') == {"inKey": "a", "outKey": "s"}
+    assert eval_js('clipMarkKeys({"markInKey": "x", "markOutKey": "x"})') == {"inKey": "x", "outKey": ""}
+    assert eval_js('clipMarkKeys({"markInKey": "", "markOutKey": "o"})') == {"inKey": "", "outKey": "o"}
+    assert eval_js('clipMarkKeys({"markInKey": "Ctrl+Shift+I", "markOutKey": "alt+o"})') == {
+        "inKey": "ctrl+shift+i",
+        "outKey": "alt+o",
+    }
+    assert eval_js('clipKeyLabel("a")') == "A"
+    assert eval_js('clipKeyLabel("ctrl+shift+i")') == "Ctrl+Shift+I"
+    assert eval_js('clipKeyLabel("")') == "None"
+    assert eval_js('clipChordFromEvent({key: "I", ctrlKey: true, altKey: false, shiftKey: true, metaKey: false})') == "ctrl+shift+i"
+    assert eval_js('clipEventMatchesChord({key: "i", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false}, "i")') is True
+    assert eval_js('clipEventMatchesChord({key: "i", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false}, "i")') is False
+
+
+def test_format_time_marks():
+    assert eval_js("formatTime(4)") == "0:04"
+    assert eval_js("formatTime(65.4)") == "1:05.4"
+    assert eval_js("formatTime(3723)") == "1:02:03"
+    assert eval_js("formatTime(null)") == ""

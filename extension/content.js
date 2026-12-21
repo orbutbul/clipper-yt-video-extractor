@@ -10,6 +10,23 @@ let inTime = null;
 let outTime = null;
 let pointer = { over: false, time: null };
 let toastTimer = 0;
+let markKeys = { inKey: "i", outKey: "o" };
+
+function loadMarkKeys() {
+  ext.storage.local.get(["markInKey", "markOutKey"]).then((stored) => {
+    markKeys = clipMarkKeys(stored);
+  }).catch(() => {});
+}
+
+loadMarkKeys();
+ext.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (!changes.markInKey && !changes.markOutKey) return;
+  markKeys = clipMarkKeys({
+    markInKey: changes.markInKey?.newValue ?? markKeys.inKey,
+    markOutKey: changes.markOutKey?.newValue ?? markKeys.outKey,
+  });
+});
 
 function videoIdFromLocation() {
   return youtubeVideoId(location.href);
@@ -179,14 +196,15 @@ document.addEventListener("mousemove", (event) => {
 }, true);
 
 document.addEventListener("keydown", (event) => {
-  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-  const key = event.key.toLowerCase();
-  if (key !== "i" && key !== "o") return;
+  if (event.repeat || event.metaKey) return;
+  const inMatch = clipEventMatchesChord(event, markKeys.inKey);
+  const outMatch = clipEventMatchesChord(event, markKeys.outKey);
+  if (!inMatch && !outMatch) return;
   if (typingTarget(event.target)) return;
   if (!videoIdFromLocation()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  mark(key === "i" ? "in" : "out");
+  mark(inMatch ? "in" : "out");
 }, true);
 
 document.addEventListener("yt-navigate-finish", () => syncVideo(false));

@@ -1,20 +1,22 @@
 :root {
   color-scheme: dark;
-  --bg: #16130f;
-  --ink: #f6f1e7;
-  --muted: #b5a794;
-  --line: #3c342b;
-  --field: #100e0b;
-  --accent: #efd7a8;
-  --accent-ink: #241c10;
-  --danger: #ffb4a8;
-  --ok: #c9e4b8;
+  --bg: #161d27;
+  --ink: #e7eef6;
+  --muted: #8ea0b5;
+  --faint: #6b7d91;
+  --line: #2a3848;
+  --field: #1c2633;
+  --hover: #243140;
+  --accent: #6aa8e0;
+  --accent-ink: #0c1117;
+  --danger: #e07d86;
+  --ok: #4caf8a;
 }
 
 * { box-sizing: border-box; }
 
 body {
-  width: 340px;
+  width: 360px;
   margin: 0;
   padding: 14px;
   background: var(--bg);
@@ -22,17 +24,64 @@ body {
   font: 14px/1.4 "Segoe UI", sans-serif;
 }
 
+.top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
 h1 {
-  margin: 0 0 8px;
-  font-family: "Palatino Linotype", Palatino, serif;
-  font-size: 20px;
-  font-weight: 500;
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+  font-size: 18px;
+  font-weight: 600;
   line-height: 1.25;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+.dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 35%, transparent);
+}
+
+#settings {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--muted);
+}
+
+#settings:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 #marks { margin: 0 0 12px; color: var(--muted); }
 
 label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
 input, select, button {
   font: inherit;
@@ -52,7 +101,7 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: tran
 
 button {
   border: 0;
-  border-radius: 999px;
+  border-radius: 8px;
   padding: 8px 12px;
   cursor: pointer;
 }
@@ -63,6 +112,8 @@ button {
   color: var(--accent-ink);
   font-weight: 650;
 }
+
+#save:hover:not(:disabled) { filter: brightness(1.06); }
 
 button:disabled { opacity: 0.5; cursor: wait; }
 

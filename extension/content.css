@@ -9,7 +9,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  background: rgba(239, 215, 168, 0.72);
+  background: rgba(106, 168, 224, 0.55);
 }
 
 .clipper-mark {
@@ -18,12 +18,12 @@
   bottom: -4px;
   width: 2px;
   margin-left: -1px;
-  background: #fff8ea;
-  box-shadow: 0 0 0 1px rgba(36, 28, 16, 0.55);
+  background: #e7eef6;
+  box-shadow: 0 0 0 1px rgba(12, 17, 23, 0.55);
 }
 
 .clipper-mark.in {
-  background: #efd7a8;
+  background: #6aa8e0;
 }
 
 .clipper-toast {
@@ -33,9 +33,9 @@
   z-index: 70;
   max-width: calc(100% - 24px);
   padding: 8px 12px;
-  border-radius: 999px;
-  background: rgba(22, 19, 15, 0.92);
-  color: #f6f1e7;
+  border-radius: 8px;
+  background: rgba(12, 17, 23, 0.92);
+  color: #e7eef6;
   font: 13px/1.3 "Segoe UI", sans-serif;
   pointer-events: none;
 }

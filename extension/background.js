@@ -102,7 +102,7 @@ function updateBadge(message, sender) {
   else if (message.inTime != null) text = "I";
   else if (message.outTime != null) text = "O";
   ext.action.setBadgeText({ text, tabId: sender.tab.id });
-  ext.action.setBadgeBackgroundColor({ color: "#5c4a32", tabId: sender.tab.id });
+  ext.action.setBadgeBackgroundColor({ color: "#1c2633", tabId: sender.tab.id });
 }
 
 function withTimeout(promise, ms, message) {
@@ -188,9 +188,51 @@ async function rememberFolder(path) {
   await ext.storage.local.set({ folder: path, customFolder: path });
 }
 
+function parentFolder(filePath) {
+  const text = String(filePath || "").replace(/[\\/]+$/, "");
+  const cut = Math.max(text.lastIndexOf("\\"), text.lastIndexOf("/"));
+  return cut > 0 ? text.slice(0, cut) : "";
+}
+
+let cachedDefaults = null;
+
+async function readDefaults() {
+  if (cachedDefaults?.folder) return cachedDefaults;
+  try {
+    const data = await agentRequest("/defaults");
+    if (data?.folder) {
+      cachedDefaults = { ok: true, folder: data.folder, format: data.format || "mp4", quality: data.quality || "best" };
+      return cachedDefaults;
+    }
+  } catch {
+    /* The helper may not expose /defaults. */
+  }
+  try {
+    const probe = await nativeHost("exists", { folder: "", name: "clip", format: "mp4" });
+    const folder = parentFolder(probe?.path);
+    if (folder) {
+      cachedDefaults = { ok: true, folder, format: "mp4", quality: "best" };
+      return cachedDefaults;
+    }
+  } catch {
+    /* Empty folder is rejected until a path is known. */
+  }
+  return { ok: false, error: "Clipper isn't running on this computer." };
+}
+
 async function fileExists({ folder, name, format }) {
-  const payload = await nativeHost("exists", { folder: folder || "", name: name || "", format: format || "mp4" });
-  return { exists: !!payload.exists, path: payload.path || "" };
+  let target = String(folder || "").trim();
+  if (!target) {
+    const defaults = await readDefaults();
+    target = defaults.folder || "";
+  }
+  const payload = await nativeHost("exists", { folder: target, name: name || "", format: format || "mp4" });
+  const path = payload.path || "";
+  if (!folder && path) {
+    const discovered = parentFolder(path);
+    if (discovered) cachedDefaults = { ok: true, folder: discovered, format: "mp4", quality: "best" };
+  }
+  return { exists: !!payload.exists, path };
 }
 
 async function browseFolder(folder) {
@@ -254,14 +296,32 @@ ext.runtime.onMessage.addListener((message, sender) => {
     const id = encodeURIComponent(message.id || "");
     return agentRequest(`/job?id=${id}`).catch((error) => ({ error: error?.message || "The clip wasn't saved." }));
   }
+  if (message?.type === "defaults") {
+    return readDefaults();
+  }
   if (message?.type === "server") {
     return serverControl(message.action).catch((error) => ({ ok: false, error: failureText(error) }));
   }
 });
 
+async function agentAlive() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1500);
+  try {
+    const response = await fetch(AGENT + "/health", { signal: controller.signal });
+    const data = await response.json();
+    return !!(response.ok && data?.ok);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function serverControl(action) {
   if (action === "status") {
-    return { ok: true, ready: true, running: true };
+    const ready = await agentAlive();
+    return { ok: ready, ready, running: ready };
   }
   if (action === "on") {
     const ready = await helperReady();

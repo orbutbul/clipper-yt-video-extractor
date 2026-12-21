@@ -7,31 +7,24 @@ const statusEl = document.querySelector("#status");
 const saveButton = document.querySelector("#save");
 const folderEl = document.querySelector("#folder");
 const formatEl = document.querySelector("#format");
+const settingsButton = document.querySelector("#settings");
+const aliveDot = document.querySelector("#alive-dot");
 
 let current = null;
 let tabId = null;
+let defaultFolder = "";
+let markKeys = { inKey: "i", outKey: "o" };
 
 function setStatus(text, kind) {
   statusEl.textContent = text || "";
   statusEl.className = kind || "";
 }
 
-function fillFormatSelect(preferred) {
-  formatEl.replaceChildren();
-  for (const [value, label] of Object.entries(CLIPPER_FORMAT_LABELS)) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = label;
-    formatEl.append(option);
-  }
-  formatEl.value = Object.hasOwn(CLIPPER_FORMAT_LABELS, preferred) ? preferred : "mp4";
-}
-
 function render(state) {
   current = state;
   if (!state?.url) {
     titleEl.textContent = "Open a YouTube video";
-    marksEl.textContent = "Press I for the start and O for the end.";
+    marksEl.textContent = markHint();
     saveButton.disabled = true;
     return;
   }
@@ -39,9 +32,9 @@ function render(state) {
   const start = formatTime(state.inTime);
   const end = formatTime(state.outTime);
   if (start && end) marksEl.textContent = `${start} to ${end}`;
-  else if (start) marksEl.textContent = `In ${start}. Press O for the end.`;
-  else if (end) marksEl.textContent = `Out ${end}. Press I for the start.`;
-  else marksEl.textContent = "Hover the timeline, then press I or O. Off the timeline, they use the current time.";
+  else if (start) marksEl.textContent = markKeys.outKey ? `In ${start}. Press ${clipKeyLabel(markKeys.outKey)} for the end.` : `In ${start}. Set an out point key in settings.`;
+  else if (end) marksEl.textContent = markKeys.inKey ? `Out ${end}. Press ${clipKeyLabel(markKeys.inKey)} for the start.` : `Out ${end}. Set an in point key in settings.`;
+  else marksEl.textContent = markHint();
   saveButton.disabled = !clipSaveAllowed(state.inTime, state.outTime);
   if (state.inTime != null && state.outTime != null && !clipSaveAllowed(state.inTime, state.outTime)) {
     setStatus("The end has to come after the start.", "error");
@@ -88,9 +81,18 @@ async function loadState() {
   render({ url: watch.url, title, inTime, outTime });
 }
 
+function markHint() {
+  if (markKeys.inKey && markKeys.outKey) {
+    return `Hover the timeline, then press ${clipKeyLabel(markKeys.inKey)} or ${clipKeyLabel(markKeys.outKey)}. Off the timeline, they use the current time.`;
+  }
+  if (markKeys.inKey) return `Press ${clipKeyLabel(markKeys.inKey)} for the start. Set an out point key in settings.`;
+  if (markKeys.outKey) return `Press ${clipKeyLabel(markKeys.outKey)} for the end. Set an in point key in settings.`;
+  return "Set the in and out keys in settings.";
+}
+
 function persistFolder(path) {
-  const folder = String(path || "").trim();
-  folderEl.value = folder;
+  const folder = clipSaveFolder(path);
+  folderEl.value = clipDisplayFolder(folder);
   ext.storage.local.set({ folder, customFolder: folder });
 }
 
@@ -107,31 +109,84 @@ folderEl.addEventListener("change", () => persistFolder(folderEl.value));
 folderEl.addEventListener("blur", () => persistFolder(folderEl.value));
 
 formatEl.addEventListener("change", () => {
-  ext.storage.local.set({ format: formatEl.value });
+  const choice = parseClipChoice(formatEl.value);
+  ext.storage.local.set({ format: choice.format, quality: choice.quality });
 });
+
+settingsButton.addEventListener("click", () => {
+  ext.runtime.openOptionsPage();
+});
+
+function paintAlive(running) {
+  paintServerDot(aliveDot, running);
+  const text = running ? "Clipper is running" : "Clipper is not running";
+  aliveDot.title = text;
+  aliveDot.setAttribute("aria-label", text);
+}
+
+async function refreshAlive() {
+  paintAlive(await probeClipperServer());
+}
+
+async function resolveSaveName(folder, format, requested, title, policy) {
+  let name = String(requested || "").trim() || String(title || "").trim() || "Clip";
+  while (true) {
+    let taken = false;
+    try {
+      const check = await ext.runtime.sendMessage({ type: "exists", folder, name, format });
+      if (check?.error) return { name, policy };
+      taken = !!check?.exists;
+    } catch {
+      return { name, policy };
+    }
+    if (!taken) return { name, policy };
+    if (policy === "stop") {
+      alert(`A file named ${name} is already in that folder.`);
+      return null;
+    }
+    const next = prompt(`A file named ${name} is already in that folder. Enter a new name.`, name);
+    if (next == null) return null;
+    name = next.trim();
+    if (!name) {
+      alert("Enter a name for the clip.");
+    }
+  }
+}
 
 saveButton.addEventListener("click", async () => {
   if (!current?.url || !clipSaveAllowed(current.inTime, current.outTime)) return;
   saveButton.disabled = true;
   rememberStatus("Saving…", "");
   try {
-    const stored = await ext.storage.local.get(["quality", "downloadMode", "padBefore", "padAfter"]);
-    const format = formatEl.value || "mp4";
+    const stored = await ext.storage.local.get(["downloadMode", "padBefore", "padAfter", "nameConflict"]);
+    const choice = parseClipChoice(formatEl.value);
+    const format = choice.format;
+    const folder = clipSaveFolder(folderEl.value);
+    const policy = stored.nameConflict === "stop" ? "stop" : "ask";
+    const resolved = await resolveSaveName(folder, format, nameEl.value, current.title, policy);
+    if (!resolved) {
+      rememberStatus("The clip wasn't saved.", "");
+      return;
+    }
+    if (resolved.name !== nameEl.value.trim()) {
+      nameEl.value = resolved.name;
+      ext.storage.local.set({ clipName: resolved.name });
+    }
     const padded = applyPadding(current.inTime, current.outTime, stored.padBefore, stored.padAfter);
     const result = await ext.runtime.sendMessage({
       type: "save",
       clip: {
         url: current.url,
         format,
-        quality: stored.quality || defaultQuality(format),
-        folder: folderEl.value.trim(),
-        name: nameEl.value.trim(),
+        quality: choice.quality,
+        folder,
+        name: resolved.name,
         videoTitle: current.title || "",
         start: formatTime(padded.start),
         end: formatTime(padded.end),
         pad_before: 0,
         pad_after: 0,
-        name_conflict: "number",
+        name_conflict: resolved.policy,
         download_mode: stored.downloadMode || "auto",
       },
     });
@@ -148,6 +203,13 @@ ext.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes.saveStatus || changes.saveKind) {
     setStatus(changes.saveStatus?.newValue ?? statusEl.textContent, changes.saveKind?.newValue ?? statusEl.className);
+  }
+  if (changes.markInKey || changes.markOutKey) {
+    markKeys = clipMarkKeys({
+      markInKey: changes.markInKey?.newValue ?? markKeys.inKey,
+      markOutKey: changes.markOutKey?.newValue ?? markKeys.outKey,
+    });
+    render(current);
   }
   if (!changes.watch?.newValue?.url) return;
   const watch = changes.watch.newValue;
@@ -182,14 +244,20 @@ async function showSavedJob() {
 }
 
 async function restore() {
-  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "clipName", "saveStatus", "saveKind"]);
+  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "clipName", "saveStatus", "saveKind", "markInKey", "markOutKey"]);
+  defaultFolder = CLIPPER_DEFAULT_FOLDER;
+  markKeys = clipMarkKeys(stored);
   const format = stored.format && CLIPPER_FORMAT_LABELS[stored.format] ? stored.format : "mp4";
-  fillFormatSelect(format);
-  folderEl.value = stored.customFolder || stored.folder || "";
+  fillFormatSelect(formatEl, format, stored.quality || defaultQuality(format));
+  folderEl.value = clipDisplayFolder(stored.customFolder || stored.folder);
   nameEl.value = stored.clipName || "";
   if (stored.saveStatus) setStatus(stored.saveStatus, stored.saveKind || "");
   await loadState();
   await showSavedJob();
+  await refreshAlive();
 }
 
 restore();
+setInterval(() => {
+  void refreshAlive();
+}, 1000);

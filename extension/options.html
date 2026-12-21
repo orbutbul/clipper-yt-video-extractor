@@ -21,16 +21,9 @@
 
     <section>
       <h2>Save as</h2>
-      <div class="split">
-        <label>File
-          <select id="format">
-            <option value="mp4">MP4 video</option>
-          </select>
-        </label>
-        <label>Quality
-          <select id="quality"></select>
-        </label>
-      </div>
+      <label>Format
+        <select id="format"></select>
+      </label>
       <label>Download
         <select id="download-mode"></select>
       </label>
@@ -41,7 +34,7 @@
       <h2>Folder</h2>
       <label>Save to folder
         <div class="folder">
-          <input id="folder" type="text" spellcheck="false">
+          <input id="folder" type="text" spellcheck="false" placeholder="../clips/">
           <button id="browse" type="button">Browse</button>
         </div>
       </label>
@@ -53,7 +46,7 @@
 
     <section>
       <h2>Clip padding</h2>
-      <p class="hint tight">Added around the I and O marks when you save. 0 keeps the exact range.</p>
+      <p class="hint tight">Added around the in and out marks when you save. 0 keeps the exact range.</p>
       <div class="split">
         <label>Before in (seconds)
           <input id="pad-before" type="number" min="0" max="60" step="0.1" value="0">
@@ -87,9 +80,18 @@
 
     <section>
       <h2>On YouTube</h2>
+      <p class="hint tight">Click a shortcut, then press the key. Hold Ctrl, Alt, or Shift with it if you want. Escape clears that shortcut.</p>
+      <div class="split">
+        <label>In point key
+          <button id="mark-in-key" class="keybind" type="button">I</button>
+        </label>
+        <label>Out point key
+          <button id="mark-out-key" class="keybind" type="button">O</button>
+        </label>
+      </div>
       <ul class="keys">
-        <li><kbd>I</kbd> mark the in point (hover the timeline, or use the current time)</li>
-        <li><kbd>O</kbd> mark the out point</li>
+        <li><kbd id="in-key-label">I</kbd> mark the in point (hover the timeline, or use the current time)</li>
+        <li><kbd id="out-key-label">O</kbd> mark the out point</li>
         <li>Open the toolbar icon to name the clip and save</li>
       </ul>
     </section>
@@ -97,7 +99,6 @@
     <p id="status"></p>
   </main>
   <script src="clip-logic.js"></script>
-  <script src="theme.js"></script>
   <script src="options.js"></script>
 </body>
 </html>
