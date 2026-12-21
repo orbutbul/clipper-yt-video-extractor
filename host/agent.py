@@ -711,6 +711,9 @@ class Handler(BaseHTTPRequestHandler):
             open_place(str(message.get("path") or ""))
             self.send_json(200, {"ok": True})
             return
+        if route == "/window/ytdlp-update":
+            self.send_json(200, {"ok": True, "ytdlp": server.start_yt_dlp_update()})
+            return
         self.send_json(404, {"ok": False, "error": "Unknown request."})
 
 
@@ -819,6 +822,7 @@ def window_state() -> dict:
         "progress": percent,
         "activity": activity,
         "log": [str(line) for line in (job.get("log") or [])] if job.get("ok") else [],
+        "ytdlp": server.ytdlp_status(),
     }
 
 
@@ -909,6 +913,9 @@ class WindowApi:
     def rename(self, item_id: str, name: str) -> bool:
         return rename_item(str(item_id or ""), str(name or ""))
 
+    def update_ytdlp(self) -> dict:
+        return server.start_yt_dlp_update()
+
 
 def run_webview(server: ThreadingHTTPServer) -> bool:
     global ui_window
@@ -979,6 +986,22 @@ def run_tk_window(server: ThreadingHTTPServer) -> None:
         width=8,
     )
     style.map("Clip.Vertical.TScrollbar", background=[("active", "#71717a")])
+
+    tools = tk.Frame(root, bg=bg)
+    tools.pack(fill="x", padx=20, pady=(16, 0))
+    ytdlp_note = tk.Label(tools, text="yt-dlp", bg=bg, fg=muted, font=("Segoe UI", 10))
+    ytdlp_note.pack(side="left")
+    ytdlp_button = tk.Button(
+        tools,
+        text="Update yt-dlp",
+        command=server.start_yt_dlp_update,
+        bg=card,
+        fg=ink,
+        relief="flat",
+        padx=10,
+        pady=3,
+    )
+    ytdlp_button.pack(side="right")
 
     shell = tk.Frame(root, bg=bg)
     shell.pack(fill="both", expand=True, padx=20, pady=20)
@@ -1359,6 +1382,16 @@ def run_tk_window(server: ThreadingHTTPServer) -> None:
         if state_title == "Saving…" and shown["status"] != "Saving…":
             root.deiconify()
             root.lift()
+        ytdlp = server.ytdlp_status()
+        if ytdlp.get("updating"):
+            ytdlp_note.configure(text="Updating yt-dlp…")
+        elif ytdlp.get("available"):
+            ytdlp_note.configure(text=f"yt-dlp {ytdlp.get('latest')} is available")
+        elif ytdlp.get("message"):
+            ytdlp_note.configure(text=str(ytdlp.get("message")))
+        elif ytdlp.get("current"):
+            ytdlp_note.configure(text=f"yt-dlp {ytdlp.get('current')}")
+        ytdlp_button.configure(state="disabled" if ytdlp.get("updating") or state_title == "Saving…" else "normal")
         shown["status"] = state_title
         root.after(500, refresh)
 
@@ -1383,9 +1416,10 @@ def running() -> bool:
 def main() -> None:
     if running():
         return
-    server = ThreadingHTTPServer(ADDRESS, Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    run_window(server)
+    httpd = ThreadingHTTPServer(ADDRESS, Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=server.check_yt_dlp_update, daemon=True).start()
+    run_window(httpd)
 
 
 if __name__ == "__main__":

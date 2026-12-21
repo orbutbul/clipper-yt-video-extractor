@@ -1,0 +1,17 @@
+{
+  "ytDlp": {
+    "version": "2026.12.12",
+    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+    "file": "yt-dlp.exe"
+  },
+  "ffmpeg": {
+    "version": "9.1",
+    "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+    "files": ["ffmpeg.exe", "ffprobe.exe"]
+  },
+  "quickjs": {
+    "version": "0.18.0",
+    "url": "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-windows-x86_64.exe",
+    "file": "qjs.exe"
+  }
+}

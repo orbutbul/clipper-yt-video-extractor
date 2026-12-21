@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, FolderOpen, LoaderCircle, Pencil } from "lucide-react";
-import { fetchState, marksText, pickFolder, placeText, renameClip } from "./api";
+import { fetchState, marksText, pickFolder, placeText, renameClip, updateYtDlp } from "./api";
 import type { ClipRow, WindowState } from "./types";
 
 const emptyState: WindowState = {
@@ -12,6 +12,14 @@ const emptyState: WindowState = {
   progress: 0,
   activity: "",
   log: [],
+  ytdlp: {
+    current: "",
+    latest: "",
+    available: false,
+    checking: false,
+    updating: false,
+    message: "",
+  },
 };
 
 function statusTone(status: string): string {
@@ -98,6 +106,17 @@ export default function App() {
   const clip = state.clip;
   const place = placeText(clip);
   const editing = Boolean(clip?.id && editingId === clip.id);
+  const ytdlp = state.ytdlp;
+  const ytdlpBusy = Boolean(ytdlp?.updating || state.status === "Saving…");
+  const ytdlpNote = ytdlp?.updating
+    ? "Updating yt-dlp…"
+    : ytdlp?.available
+      ? `yt-dlp ${ytdlp.latest} is available`
+      : ytdlp?.current
+        ? `yt-dlp ${ytdlp.current}`
+        : ytdlp?.checking
+          ? "Checking yt-dlp…"
+          : "yt-dlp";
 
   useEffect(() => {
     let alive = true;
@@ -211,6 +230,19 @@ export default function App() {
             </div>
           </div>
         </header>
+        <div className="flex items-center justify-between gap-3 border-b border-line px-6 py-2">
+          <p className={`text-[12px] ${ytdlp?.available ? "text-accent" : "text-muted"}`}>
+            {ytdlp?.message || ytdlpNote}
+          </p>
+          <button
+            type="button"
+            disabled={!online || ytdlpBusy}
+            onClick={() => void updateYtDlp()}
+            className="rounded-md bg-raised px-2.5 py-1 text-[12px] text-ink hover:bg-hover-soft disabled:opacity-60"
+          >
+            {ytdlp?.updating ? "Updating…" : "Update yt-dlp"}
+          </button>
+        </div>
 
         <section className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)]">
           <div className="flex min-h-0 flex-col border-r border-line">

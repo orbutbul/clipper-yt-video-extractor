@@ -12,6 +12,22 @@ def test_tool_status_names_the_download_tools():
     assert list(server.PRESETS) == ["mp4", "mp3"]
 
 
+def test_bundled_tools_are_preferred(tmp_path, monkeypatch):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    ffmpeg = tools / ("ffmpeg.exe" if server.os.name == "nt" else "ffmpeg")
+    qjs = tools / ("qjs.exe" if server.os.name == "nt" else "qjs")
+    yt_dlp = tools / ("yt-dlp.exe" if server.os.name == "nt" else "yt-dlp")
+    ffmpeg.write_bytes(b"")
+    qjs.write_bytes(b"")
+    yt_dlp.write_bytes(b"")
+    monkeypatch.setattr(server, "TOOLS_DIR", tools)
+    monkeypatch.setattr(server, "user_tools_dir", lambda: tmp_path / "user-tools")
+    assert server.tool_exe("ffmpeg") == str(ffmpeg)
+    assert server.yt_dlp_bin() == [str(yt_dlp)]
+    assert server.js_runtime_args() == ["--js-runtimes", f"quickjs:{qjs}"]
+
+
 def test_terminate_server_stops_download_first(monkeypatch):
     calls = []
     monkeypatch.setattr(server, "stop_active_process", lambda: calls.append("stop"))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import uuid
 from queue import Empty, Queue
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 DOWNLOADS = Path.home() / "Downloads"
@@ -51,12 +53,22 @@ MAX_CLIPS = 40
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 console_output = False
 HIDDEN_BIN = ROOT / "hidden-bin"
+TOOLS_DIR = ROOT / "tools"
 JOB_FILE = ROOT / "host" / "job.json"
-YT_DLP = [sys.executable, "-u", "-m", "yt_dlp"]
+YTDLP_RELEASES = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
+YTDLP_DOWNLOAD = "https://github.com/yt-dlp/yt-dlp/releases/download/{version}/yt-dlp.exe"
+YTDLP_SUMS = "https://github.com/yt-dlp/yt-dlp/releases/download/{version}/SHA2-256SUMS"
+_ytdlp_lock = threading.Lock()
+_ytdlp_state = {
+    "current": "",
+    "latest": "",
+    "available": False,
+    "checking": False,
+    "updating": False,
+    "message": "",
+}
 YT_DLP_FLAGS = [
     "--no-update",
-    "--js-runtimes",
-    "node",
     "--no-playlist",
     "--retries",
     "3",
@@ -76,12 +88,245 @@ YT_DLP_FLAGS = [
 ]
 
 
+def user_tools_dir() -> Path:
+    override = os.environ.get("CLIPPER_USER_TOOLS", "").strip()
+    if override:
+        return Path(override)
+    base = os.environ.get("LOCALAPPDATA", "").strip()
+    if base:
+        return Path(base) / "Clipper" / "tools"
+    return Path.home() / ".clipper" / "tools"
+
+
+def tool_file(name: str) -> Path | None:
+    suffix = ".exe" if os.name == "nt" else ""
+    filename = f"{name}{suffix}"
+    if name == "yt-dlp":
+        updated = user_tools_dir() / filename
+        if updated.is_file():
+            return updated
+    bundled = TOOLS_DIR / filename
+    if bundled.is_file():
+        return bundled
+    found = shutil.which(name)
+    return Path(found) if found else None
+
+
+def tool_exe(name: str) -> str:
+    path = tool_file(name)
+    return str(path) if path else name
+
+
+def yt_dlp_bin() -> list[str]:
+    bundled = tool_file("yt-dlp")
+    if bundled is not None:
+        return [str(bundled)]
+    return [sys.executable, "-u", "-m", "yt_dlp"]
+
+
+def js_runtime_args() -> list[str]:
+    qjs = tool_file("qjs")
+    if qjs is not None:
+        return ["--js-runtimes", f"quickjs:{qjs}"]
+    return ["--js-runtimes", "node"]
+
+
+def yt_dlp_flags() -> list[str]:
+    return ["--no-update", *js_runtime_args(), *YT_DLP_FLAGS[1:]]
+
+
+def yt_dlp_available() -> bool:
+    if tool_file("yt-dlp") is not None:
+        return True
+    try:
+        import yt_dlp  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def yt_dlp_command(*extra: str) -> list[str]:
-    args = [*YT_DLP, *YT_DLP_FLAGS, *extra]
+    prefix = yt_dlp_bin()
+    args = [*prefix, *yt_dlp_flags(), *extra]
     browser = os.environ.get("CLIPPER_COOKIES_FROM_BROWSER", "").strip()
     if browser:
-        args[len(YT_DLP) : len(YT_DLP)] = ["--cookies-from-browser", browser]
+        args[len(prefix) : len(prefix)] = ["--cookies-from-browser", browser]
     return args
+
+
+def version_parts(value: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", value or ""))
+
+
+def newer_version(latest: str, current: str) -> bool:
+    latest_parts = version_parts(latest)
+    current_parts = version_parts(current)
+    return bool(latest_parts) and latest_parts > current_parts
+
+
+def yt_dlp_headers() -> dict[str, str]:
+    return {
+        "User-Agent": "Clipper",
+        "Accept": "application/vnd.github+json",
+    }
+
+
+def read_url(url: str, timeout: float = 20) -> bytes:
+    request = Request(url, headers=yt_dlp_headers())
+    with urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
+def yt_dlp_version() -> str:
+    try:
+        result = subprocess.run(
+            [*yt_dlp_bin(), "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            **hidden_kwargs(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    lines = [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+    return lines[-1] if result.returncode == 0 and lines else ""
+
+
+def ytdlp_status() -> dict:
+    with _ytdlp_lock:
+        state = dict(_ytdlp_state)
+    if not state["current"] and not state["checking"] and not state["updating"]:
+        current = yt_dlp_version()
+        return set_ytdlp_state(current=current)
+    return state
+
+
+def set_ytdlp_state(**changes: object) -> dict:
+    with _ytdlp_lock:
+        _ytdlp_state.update(changes)
+        return dict(_ytdlp_state)
+
+
+def latest_ytdlp_release() -> dict:
+    payload = json.loads(read_url(YTDLP_RELEASES).decode("utf-8"))
+    version = str(payload.get("tag_name") or "").strip()
+    if not version:
+        raise RuntimeError("GitHub did not report a yt-dlp version.")
+    assets = {
+        str(item.get("name") or ""): str(item.get("browser_download_url") or "")
+        for item in payload.get("assets") or []
+        if isinstance(item, dict)
+    }
+    exe_url = assets.get("yt-dlp.exe") or YTDLP_DOWNLOAD.format(version=version)
+    sums_url = assets.get("SHA2-256SUMS") or YTDLP_SUMS.format(version=version)
+    if not exe_url.startswith("https://github.com/yt-dlp/yt-dlp/"):
+        raise RuntimeError("The yt-dlp download link was not the official release.")
+    return {"version": version, "exe_url": exe_url, "sums_url": sums_url}
+
+
+def expected_ytdlp_hash(sums_text: str) -> str:
+    for line in sums_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[-1].endswith("yt-dlp.exe"):
+            return parts[0].lower()
+    raise RuntimeError("The yt-dlp checksum list did not include yt-dlp.exe.")
+
+
+def check_yt_dlp_update() -> dict:
+    set_ytdlp_state(checking=True, message="")
+    try:
+        current = yt_dlp_version()
+        latest = latest_ytdlp_release()["version"]
+        available = newer_version(latest, current)
+        message = f"yt-dlp {latest} is available." if available else ""
+        return set_ytdlp_state(
+            current=current,
+            latest=latest,
+            available=available,
+            checking=False,
+            message=message,
+        )
+    except Exception:
+        current = yt_dlp_version()
+        return set_ytdlp_state(current=current, checking=False, available=False)
+
+
+def download_busy() -> bool:
+    with lock:
+        return bool(busy)
+
+
+def update_yt_dlp() -> dict:
+    if download_busy():
+        return set_ytdlp_state(updating=False, message="Wait for the current save to finish, then update yt-dlp.")
+    set_ytdlp_state(updating=True, message="Updating yt-dlp…")
+    folder = user_tools_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    part = folder / "yt-dlp-new.exe"
+    target = folder / "yt-dlp.exe"
+    previous = folder / "yt-dlp.prev.exe"
+    try:
+        release = latest_ytdlp_release()
+        current = yt_dlp_version()
+        if current and not newer_version(release["version"], current):
+            return set_ytdlp_state(
+                current=current,
+                latest=release["version"],
+                available=False,
+                updating=False,
+                message="yt-dlp is already up to date.",
+            )
+        sums = read_url(release["sums_url"], timeout=30).decode("utf-8", errors="replace")
+        expected = expected_ytdlp_hash(sums)
+        data = read_url(release["exe_url"], timeout=120)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != expected:
+            raise RuntimeError("The downloaded yt-dlp file did not match the official checksum.")
+        part.write_bytes(data)
+        checked = subprocess.run(
+            [str(part), "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            **hidden_kwargs(),
+        )
+        version = (checked.stdout or "").strip().splitlines()
+        if checked.returncode != 0 or not version:
+            raise RuntimeError("The downloaded yt-dlp file did not start.")
+        if target.is_file():
+            shutil.copy2(target, previous)
+        elif tool_file("yt-dlp") is not None:
+            current_file = tool_file("yt-dlp")
+            if current_file is not None and current_file.is_file():
+                shutil.copy2(current_file, previous)
+        os.replace(part, target)
+        return set_ytdlp_state(
+            current=version[-1].strip(),
+            latest=release["version"],
+            available=False,
+            updating=False,
+            message=f"yt-dlp {version[-1].strip()} is ready.",
+        )
+    except Exception as error:
+        if part.exists():
+            part.unlink(missing_ok=True)
+        return set_ytdlp_state(updating=False, message=str(error) or "yt-dlp could not be updated.")
+
+
+def start_yt_dlp_update() -> dict:
+    if download_busy():
+        return set_ytdlp_state(message="Wait for the current save to finish, then update yt-dlp.")
+    with _ytdlp_lock:
+        if _ytdlp_state["updating"]:
+            return dict(_ytdlp_state)
+        _ytdlp_state["updating"] = True
+        _ytdlp_state["message"] = "Updating yt-dlp…"
+    threading.Thread(target=update_yt_dlp, daemon=True).start()
+    return ytdlp_status()
 
 
 def download_window(clips: list[dict]) -> tuple[float, float | None] | None:
@@ -198,7 +443,7 @@ def log_has_403(job: dict) -> bool:
 
 def clear_ytdlp_cache() -> None:
     subprocess.run(
-        [*YT_DLP, "--rm-cache-dir"],
+        [*yt_dlp_bin(), "--rm-cache-dir"],
         capture_output=True,
         **hidden_kwargs(),
     )
@@ -213,9 +458,9 @@ active_process: subprocess.Popen | None = None
 
 def tool_status() -> dict:
     return {
-        "yt_dlp": shutil.which("yt-dlp") is not None,
-        "ffmpeg": shutil.which("ffmpeg") is not None,
-        "ffprobe": shutil.which("ffprobe") is not None,
+        "yt_dlp": yt_dlp_available(),
+        "ffmpeg": tool_file("ffmpeg") is not None,
+        "ffprobe": tool_file("ffprobe") is not None,
     }
 
 
@@ -534,6 +779,11 @@ def real_node_dir() -> Path | None:
 def hidden_env() -> dict[str, str]:
     env = os.environ.copy()
     parts = []
+    user_tools = user_tools_dir()
+    if user_tools.is_dir():
+        parts.append(str(user_tools))
+    if TOOLS_DIR.is_dir():
+        parts.append(str(TOOLS_DIR))
     node_dir = real_node_dir()
     if node_dir:
         parts.append(str(node_dir))
@@ -861,7 +1111,7 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
     span = None if end is None else end - (start or 0)
     if span and span > 0:
         job["cut_duration"] = span
-    args = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-stats", "-progress", "pipe:1"]
+    args = [tool_exe("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-stats", "-progress", "pipe:1"]
     if start:
         preroll = min(3.0, start)
         args += ["-ss", f"{start - preroll:.3f}"]
@@ -915,7 +1165,7 @@ def deliver_clip(written: Path, destination: Path, job: dict) -> Path:
 def probe_seconds(path: Path) -> float | None:
     result = subprocess.run(
         [
-            "ffprobe",
+            tool_exe("ffprobe"),
             "-v",
             "error",
             "-show_entries",

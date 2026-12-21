@@ -1,8 +1,7 @@
-# Runtime Python package. Install with:
+# Runtime Python packages. Install with:
 #   py -3 -m pip install -r requirements.txt
 #
-# Also required on PATH (not installed by pip):
-#   ffmpeg 8+   https://ffmpeg.org
-#   ffprobe     bundled with ffmpeg
-#   Node.js     used by yt-dlp as a YouTube JS runtime
+# The Windows installer also ships private copies of:
+#   yt-dlp.exe, ffmpeg.exe, ffprobe.exe, qjs.exe
 yt-dlp>=2026.12.12
+pywebview>=5.0

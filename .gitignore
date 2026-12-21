@@ -31,3 +31,7 @@ dist/
 tests/live/output/
 ui/node_modules/
 ui/dist/
+local-e2e/
+local-board/
+tools/
+installer/cache/

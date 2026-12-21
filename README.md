@@ -18,26 +18,28 @@ Press **I** for the start and **O** for the end. If the pointer is over the time
 | Python 3.11+ | The local program and the download script |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Fetches the YouTube media |
 | [ffmpeg](https://ffmpeg.org/) and ffprobe | Cuts the clip |
-| [Node.js](https://nodejs.org/) | yt-dlp's YouTube JavaScript runtime |
+| QuickJS or Node.js | yt-dlp's YouTube JavaScript runtime |
 | Firefox 121+ | The toolbar add-on |
 
 ```powershell
 py -3 -m pip install -r requirements.txt
 ```
 
-ffmpeg and Node have to be on `PATH`. They are not installed by pip.
+A source checkout can use ffmpeg and a JavaScript runtime from `PATH`. The Windows installer ships private copies of yt-dlp, ffmpeg, ffprobe, and QuickJS.
 
 ## Install on Windows
 
-Install [Inno Setup 6](https://jrsoftware.org/isdl.php), then build the installer:
+Rebuild the installer after a Clipper change:
 
 ```powershell
 .\installer\build.ps1
 ```
 
-`dist\ClipperSetup.exe` copies Clipper onto this PC, installs yt-dlp, and installs ffmpeg and Node with winget when they are missing. It also tells Firefox to load the add-on every time Firefox starts, so it is still there after you close the browser. Quit Firefox completely once after installing, then open it again. Start Clipper from the desktop icon before you save.
+That script builds the window, downloads the pinned tools listed in `installer\tools.json` when they are missing, and writes `dist\ClipperSetup.exe`. Re-run it whenever Clipper changes. After you bump a tool version in `installer\tools.json`, re-run it with `-RefreshTools`.
 
-Python 3.11 or newer has to be installed first. The installer uses the `py` launcher.
+`dist\ClipperSetup.exe` copies Clipper onto this PC, including the private download tools. It also tells Firefox to load the add-on every time Firefox starts, so it is still there after you close the browser. Quit Firefox completely once after installing, then open it again. Start Clipper from the desktop icon before you save.
+
+Python 3.11 or newer has to be installed first. The installer uses the `py` launcher. The build machine also needs Node.js, because that is what builds the window.
 
 Chrome, Edge, and the other Chromium browsers do not have Firefox's Install Add-on From File button. A normal Chrome install also refuses a packed extension that did not come from the Chrome Web Store. Turn on Developer mode at `chrome://extensions` or `edge://extensions`, choose Load unpacked, and pick the `extension` folder. That unpacked add-on stays loaded after the browser closes. Firefox's about:debugging load does not.
 

@@ -36,6 +36,18 @@ export async function pickFolder(itemId: string, start: string): Promise<void> {
   });
 }
 
+export async function updateYtDlp(): Promise<void> {
+  if (window.pywebview?.api?.update_ytdlp) {
+    await window.pywebview.api.update_ytdlp();
+    return;
+  }
+  await fetch("/window/ytdlp-update", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+}
+
 export async function openPath(path: string): Promise<void> {
   if (!path) return;
   if (window.pywebview?.api) {

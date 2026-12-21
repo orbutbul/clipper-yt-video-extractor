@@ -36,6 +36,11 @@ Source: "..\scripts\setup-windows.ps1"; DestDir: "{app}\scripts"; Flags: ignorev
 Source: "..\firefox\clipper.cfg"; DestDir: "{app}\firefox"; Flags: ignoreversion
 Source: "..\firefox\clipper-autoconfig.js"; DestDir: "{app}\firefox"; Flags: ignoreversion
 Source: "..\clips\.gitkeep"; DestDir: "{app}\clips"; Flags: ignoreversion
+Source: "..\ui\dist\*"; DestDir: "{app}\ui\dist"; Flags: recursesubdirs ignoreversion
+Source: "..\tools\yt-dlp.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "..\tools\ffmpeg.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "..\tools\ffprobe.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "..\tools\qjs.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "{app}"
@@ -43,7 +48,7 @@ Name: "{autodesktop}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -Firefox"; StatusMsg: "Telling Firefox to load Clipper at startup..."; Flags: waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -User"; StatusMsg: "Installing yt-dlp, ffmpeg, and Node..."; Flags: waituntilterminated runasoriginaluser
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -User"; StatusMsg: "Finishing Clipper setup..."; Flags: waituntilterminated runasoriginaluser
 
 [Messages]
 FinishedLabel=Clipper is installed. Quit Firefox completely, then open it again. The add-on loads on its own from then on. Start Clipper from the desktop icon before you save a clip.

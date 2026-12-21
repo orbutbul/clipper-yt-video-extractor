@@ -12,20 +12,7 @@ function Have-Command([string]$Name) {
     return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
 }
 
-function Install-Winget([string]$Id) {
-    if (-not (Have-Command "winget")) {
-        Write-Warning "winget is not available, so $Id was not installed."
-        return
-    }
-    & winget install --id $Id -e --accept-package-agreements --accept-source-agreements
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "winget could not install $Id."
-    }
-}
-
 if ($Firefox) {
-    if (-not (Have-Command "ffmpeg")) { Install-Winget "Gyan.FFmpeg" }
-    if (-not (Have-Command "node")) { Install-Winget "OpenJS.NodeJS.LTS" }
     $firefox = Join-Path ${env:ProgramFiles} "Mozilla Firefox"
     $firefoxExe = Join-Path $firefox "firefox.exe"
     if (-not (Test-Path $firefoxExe)) {
@@ -47,7 +34,11 @@ if ($User) {
         throw "Python 3 was not found. Install it from python.org, then run this installer again."
     }
     & py -3 -m pip install -r (Join-Path $InstallDir "requirements.txt")
-    if ($LASTEXITCODE -ne 0) { throw "Could not install yt-dlp." }
+    if ($LASTEXITCODE -ne 0) { throw "Could not install Clipper's Python packages." }
+    foreach ($name in @("yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe", "qjs.exe")) {
+        $tool = Join-Path $InstallDir "tools\$name"
+        if (-not (Test-Path $tool)) { throw "Clipper is missing $name." }
+    }
     & (Join-Path $InstallDir "scripts\build-native-host.ps1")
     if ($LASTEXITCODE -ne 0) { throw "Could not register the Firefox helper." }
 }

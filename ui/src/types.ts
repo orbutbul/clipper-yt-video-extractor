@@ -11,6 +11,15 @@ export type ClipRow = {
   failed?: boolean;
 };
 
+export type YtDlpState = {
+  current: string;
+  latest: string;
+  available: boolean;
+  checking: boolean;
+  updating: boolean;
+  message: string;
+};
+
 export type WindowState = {
   ok: boolean;
   status: string;
@@ -20,4 +29,5 @@ export type WindowState = {
   progress: number;
   activity: string;
   log: string[];
+  ytdlp?: YtDlpState;
 };
