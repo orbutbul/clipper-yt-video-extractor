@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import hmac
 import importlib.util
 import json
+import os
+import secrets
 import shutil
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -38,6 +42,9 @@ ui_window = None
 _pick_lock = threading.Lock()
 # The download runs behind the window. Set this True to show its console again.
 SHOW_DOWNLOAD_WINDOW = False
+API_TOKEN = ""
+TOKEN_HEADER = "X-Clipper-Token"
+TOKEN_COOKIE = "clipper_token"
 
 spec = importlib.util.spec_from_file_location("clipper_native_host", HOST_DIR / "host.py")
 native = importlib.util.module_from_spec(spec)
@@ -595,14 +602,97 @@ def accept_save(message: dict) -> dict:
     return reply
 
 
-def open_place(path: str) -> None:
-    target = Path(path)
+def resolved_path(raw: str | Path) -> Path | None:
+    text = str(raw or "").strip().strip('"')
+    if not text:
+        return None
+    try:
+        return Path(text).expanduser().resolve()
+    except OSError:
+        return None
+
+
+def path_key(path: Path) -> str:
+    return str(path).casefold()
+
+
+def known_open_keys() -> set[str]:
+    keys: set[str] = set()
+
+    def add(raw: str | Path | None, *, folder: bool = False) -> None:
+        if folder:
+            target = resolved_path(save_folder(str(raw or "")))
+        else:
+            target = resolved_path(raw or "")
+        if target is None:
+            return
+        keys.add(path_key(target))
+        keys.add(path_key(target.parent))
+
+    add(server.CLIP_DIR, folder=True)
+    for item in load_history():
+        add(item.get("path"))
+        add(item.get("folder"), folder=True)
+    with queue_lock:
+        rows = [dict(item) for item in pending]
+        if current:
+            rows.append(dict(current))
+    if last_card:
+        rows.append(dict(last_card))
+    for item in rows:
+        add(item.get("path"))
+        add(item.get("folder"), folder=True)
+    job = native.read_job() or {}
+    for clip in job.get("clips") or []:
+        if isinstance(clip, dict):
+            add(clip.get("path"))
+            add(clip.get("folder"), folder=True)
+    return keys
+
+
+def open_place(path: str) -> bool:
+    target = resolved_path(path)
+    if target is None:
+        return False
+    keys = known_open_keys()
+    clip_root = resolved_path(server.CLIP_DIR)
+    allowed = path_key(target) in keys or path_key(target.parent) in keys
+    if not allowed and clip_root is not None:
+        root_key = path_key(clip_root)
+        target_key = path_key(target)
+        allowed = target_key == root_key or target_key.startswith(root_key + os.sep)
+    if not allowed:
+        return False
     if target.is_file():
         subprocess.Popen(["explorer", f"/select,{target}"])
-        return
+        return True
     folder = target if target.is_dir() else target.parent
     if folder.exists():
         subprocess.Popen(["explorer", str(folder)])
+        return True
+    return False
+
+
+def start_api_token() -> str:
+    global API_TOKEN
+    API_TOKEN = secrets.token_urlsafe(32)
+    path = native.token_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(API_TOKEN + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return API_TOKEN
+
+
+def allowed_origin(origin: str) -> bool:
+    text = str(origin or "").strip()
+    if not text:
+        return True
+    if text in {f"http://127.0.0.1:{ADDRESS[1]}", f"http://localhost:{ADDRESS[1]}"}:
+        return True
+    return text.startswith("chrome-extension://") or text.startswith("moz-extension://")
 
 
 def job_status(job_id: str) -> dict:
@@ -631,6 +721,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", UI_TYPES.get(path.suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(data)))
+        if path.suffix == ".html" and API_TOKEN:
+            self.send_header(
+                "Set-Cookie",
+                f"{TOKEN_COOKIE}={API_TOKEN}; Path=/; HttpOnly; SameSite=Strict",
+            )
         self.end_headers()
         self.wfile.write(data)
 
@@ -641,6 +736,36 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             return None
         return message if isinstance(message, dict) else None
+
+    def request_token(self) -> str:
+        header = str(self.headers.get(TOKEN_HEADER) or "").strip()
+        if header:
+            return header
+        cookie = SimpleCookie()
+        try:
+            cookie.load(str(self.headers.get("Cookie") or ""))
+        except Exception:
+            return ""
+        morsel = cookie.get(TOKEN_COOKIE)
+        return str(morsel.value).strip() if morsel else ""
+
+    def refuse(self, code: int, error: str) -> None:
+        self.send_json(code, {"ok": False, "error": error})
+
+    def authorize(self, *, need_json: bool) -> bool:
+        if not allowed_origin(self.headers.get("Origin") or ""):
+            self.refuse(403, "Clipper refused that request.")
+            return False
+        if need_json:
+            content_type = str(self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self.refuse(415, "Clipper accepts JSON only.")
+                return False
+        got = self.request_token()
+        if not API_TOKEN or not got or not hmac.compare_digest(got, API_TOKEN):
+            self.refuse(401, "Clipper refused that request.")
+            return False
+        return True
 
     def serve_ui(self, request_path: str) -> bool:
         if not UI_DIST.is_dir():
@@ -661,17 +786,31 @@ class Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
+    def do_OPTIONS(self) -> None:
+        if not allowed_origin(self.headers.get("Origin") or ""):
+            self.refuse(403, "Clipper refused that request.")
+            return
+        self.send_response(204)
+        self.end_headers()
+
     def do_GET(self) -> None:
         path = urlparse(self.path)
         if path.path == "/health":
+            if not allowed_origin(self.headers.get("Origin") or ""):
+                self.refuse(403, "Clipper refused that request.")
+                return
             self.send_json(200, {"ok": True})
             return
         if path.path == "/job":
+            if not self.authorize(need_json=False):
+                return
             job_id = parse_qs(path.query).get("id", [""])[0]
             reply = job_status(job_id)
             self.send_json(200 if reply.get("ok") else 404, reply)
             return
         if path.path == "/window":
+            if not self.authorize(need_json=False):
+                return
             self.send_json(200, window_state())
             return
         if self.serve_ui(path.path):
@@ -680,6 +819,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         route = urlparse(self.path).path
+        if route not in {
+            "/save",
+            "/save/name",
+            "/save/cancel",
+            "/window/rename",
+            "/window/pick",
+            "/window/open",
+            "/window/ytdlp-update",
+        }:
+            self.send_json(404, {"ok": False, "error": "Unknown request."})
+            return
+        if not self.authorize(need_json=True):
+            return
         if route == "/save":
             message = self.read_json()
             if message is None:
@@ -710,13 +862,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == "/window/open":
             message = self.read_json() or {}
-            open_place(str(message.get("path") or ""))
-            self.send_json(200, {"ok": True})
+            ok = open_place(str(message.get("path") or ""))
+            if ok:
+                self.send_json(200, {"ok": True})
+                return
+            self.refuse(403, "Clipper can open only its own clips.")
             return
-        if route == "/window/ytdlp-update":
-            self.send_json(200, {"ok": True, "ytdlp": server.start_yt_dlp_update()})
-            return
-        self.send_json(404, {"ok": False, "error": "Unknown request."})
+        self.send_json(200, {"ok": True, "ytdlp": server.start_yt_dlp_update()})
 
 
 def describe(job: dict | None) -> tuple[str, str]:
@@ -1425,6 +1577,7 @@ def running() -> bool:
 def main() -> None:
     if running():
         return
+    start_api_token()
     httpd = ThreadingHTTPServer(ADDRESS, Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     threading.Thread(target=server.check_yt_dlp_update, daemon=True).start()

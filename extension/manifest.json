@@ -3,6 +3,7 @@
   "name": "Clipper",
   "version": "1.8.0",
   "description": "Mark a start and end on a YouTube video, then save that clip with Clipper.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkT4C1tbW66WAO2GRWZw3BmxWXEt5vIt1D1+hiOetziv5FIjoabL8/xke65SjwJL7ZxuDHKQBvZryGsdyMW4lJGixTi8wBXqM5KIdFQr5EsGJ/0p11qwU3ehMv7ROd6121KlLd7CmNP/lJUDHqoY9McS+hRMDpjiNfpdRIztBRbeUAsEk4MgUtYF92wcsUrPlzrCtd/ntzMkODCHChjGf2f4aMhoYRLT8CmnX+Yefz/4aK9jZX7c/MY0Hlstt0gmR5ZWJye7Q/m6NjiTQb7Eo7JM4Yxdm9GwzGNhiXCakNilTUk45c6J7hMWXKrmY4G5F7MTC37oAq8UfIqM3CIcfeQIDAQAB",
   "permissions": ["storage", "tabs", "scripting", "nativeMessaging"],
   "host_permissions": [
     "https://www.youtube.com/*",

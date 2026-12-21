@@ -20,17 +20,32 @@ def load_agent(name: str):
     return agent
 
 
-def get(url: str):
+TOKEN = "test-token"
+
+
+def auth_headers(**extra):
+    headers = {"X-Clipper-Token": TOKEN}
+    headers.update(extra)
+    return headers
+
+
+def get(url: str, headers: dict | None = None):
+    request = Request(url, headers=headers if headers is not None else auth_headers())
     try:
-        with urlopen(url, timeout=3) as response:
+        with urlopen(request, timeout=3) as response:
             return response.status, json.loads(response.read().decode())
     except HTTPError as error:
         return error.code, json.loads(error.read().decode())
 
 
-def post(url: str, payload: dict):
+def post(url: str, payload: dict, headers: dict | None = None):
     raw = json.dumps(payload).encode()
-    request = Request(url, data=raw, method="POST", headers={"Content-Type": "application/json"})
+    request = Request(
+        url,
+        data=raw,
+        method="POST",
+        headers=headers if headers is not None else auth_headers(**{"Content-Type": "application/json"}),
+    )
     try:
         with urlopen(request, timeout=3) as response:
             return response.status, json.loads(response.read().decode())
@@ -41,6 +56,7 @@ def post(url: str, payload: dict):
 @pytest.fixture
 def agent_api(monkeypatch, tmp_path):
     agent = load_agent("clipper_agent_api")
+    monkeypatch.setattr(agent, "API_TOKEN", TOKEN)
     monkeypatch.setattr(agent, "HOST_DIR", tmp_path)
     monkeypatch.setattr(agent.native, "JOB_FILE", tmp_path / "job.json")
     monkeypatch.setattr(agent, "pending", [])
@@ -75,7 +91,7 @@ def save_body(**extra):
 
 def test_agent_health(agent_api):
     _agent, base = agent_api
-    status, body = get(f"{base}/health")
+    status, body = get(f"{base}/health", headers={})
     assert status == 200
     assert body["ok"] is True
 
@@ -205,7 +221,12 @@ def test_agent_save_rejects_missing_marks(agent_api):
 
 def test_agent_save_rejects_bad_json(agent_api):
     _agent, base = agent_api
-    request = Request(f"{base}/save", data=b"{", method="POST", headers={"Content-Type": "application/json"})
+    request = Request(
+        f"{base}/save",
+        data=b"{",
+        method="POST",
+        headers=auth_headers(**{"Content-Type": "application/json"}),
+    )
     try:
         with urlopen(request, timeout=3) as response:
             status, body = response.status, json.loads(response.read().decode())
@@ -277,6 +298,73 @@ def test_cancelled_folder_pick_does_not_open_a_second_dialog(monkeypatch):
     monkeypatch.setattr(agent, "tk_pick_folder", fake_tk)
     assert agent.pick_folder_for("saved1", "") == ""
     assert opened["tk"] is False
+
+
+def test_save_requires_the_local_token(agent_api):
+    _agent, base = agent_api
+    status, body = post(f"{base}/save", save_body(), headers={"Content-Type": "application/json"})
+    assert status == 401
+    assert body["ok"] is False
+    assert agent_api[0].pending == []
+
+
+def test_save_rejects_a_website_origin(agent_api):
+    _agent, base = agent_api
+    status, body = post(
+        f"{base}/save",
+        save_body(),
+        headers=auth_headers(**{"Content-Type": "application/json", "Origin": "https://evil.example"}),
+    )
+    assert status == 403
+    assert body["ok"] is False
+
+
+def test_save_rejects_plain_text(agent_api):
+    _agent, base = agent_api
+    status, body = post(
+        f"{base}/save",
+        save_body(),
+        headers=auth_headers(**{"Content-Type": "text/plain"}),
+    )
+    assert status == 415
+    assert body["ok"] is False
+
+
+def test_health_rejects_a_website_origin(agent_api):
+    _agent, base = agent_api
+    status, body = get(f"{base}/health", headers={"Origin": "https://evil.example"})
+    assert status == 403
+    assert body["ok"] is False
+
+
+def test_window_accepts_the_local_cookie(agent_api):
+    _agent, base = agent_api
+    status, body = get(f"{base}/window", headers={"Cookie": f"clipper_token={TOKEN}"})
+    assert status == 200
+    assert body["ok"] is True
+
+
+def test_window_open_refuses_an_unknown_folder(agent_api, monkeypatch):
+    agent, base = agent_api
+    opened = []
+    monkeypatch.setattr(agent.subprocess, "Popen", lambda *args, **kwargs: opened.append(args))
+    status, body = post(f"{base}/window/open", {"path": r"C:\Windows\System32"})
+    assert status == 403
+    assert body["ok"] is False
+    assert opened == []
+
+
+def test_window_open_allows_a_clip_folder(agent_api, monkeypatch, tmp_path):
+    agent, base = agent_api
+    clip = tmp_path / "clips"
+    clip.mkdir()
+    monkeypatch.setattr(agent.server, "CLIP_DIR", clip)
+    opened = []
+    monkeypatch.setattr(agent.subprocess, "Popen", lambda *args, **kwargs: opened.append(args))
+    status, body = post(f"{base}/window/open", {"path": str(clip)})
+    assert status == 200
+    assert body["ok"] is True
+    assert opened
 
 
 def test_stage_progress_marks_saved_and_downloading():

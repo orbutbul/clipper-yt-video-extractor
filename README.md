@@ -65,7 +65,7 @@ Quality, padding, and the download mode still live on the add-on settings page: 
 
 ## How a save moves
 
-1. The add-on sends the link, marks, name, and folder to `http://127.0.0.1:8734`.
+1. The add-on asks the local helper for this computer's Clipper token, then sends the link, marks, name, and folder to `http://127.0.0.1:8734`.
 2. The window queues that save and runs one download at a time.
 3. yt-dlp fetches the media, then ffmpeg writes the clip into the project's `clips` folder.
 4. When the file is finished, Clipper moves it to the folder you chose.

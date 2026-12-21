@@ -4,6 +4,8 @@ Firefox is only the messenger. `host/agent.py` is the program that must already 
 
 `Open Clipper.bat` starts the agent on port 8734. The add-on Save button uses that port only. Closing the window shuts down port 8734.
 
+The agent writes a token for this user when it starts. The add-on reads it through `com.clipper.host` and sends `X-Clipper-Token` with every request except `/health`. Requests without that token, from a website `Origin`, or that are not JSON are refused. The Clipper window gets the same token as an HttpOnly cookie. `/window/open` only opens folders and files Clipper already knows.
+
 The settings page can still call the native host (`com.clipper.host`) for its folder picker. Save does not. Rebuild `host/clipper-host.exe` only when `host/host-launcher.cs` changes, and only after the add-on is unloaded.
 
 Finished clips are written under the repo's `clips` folder, then moved to the folder on the save. An empty folder means they stay in `clips`.

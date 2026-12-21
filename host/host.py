@@ -15,6 +15,22 @@ ROOT = Path(__file__).resolve().parent.parent
 HOST_DIR = Path(__file__).resolve().parent
 JOB_FILE = HOST_DIR / "job.json"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def token_file() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    else:
+        base = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
+    return base / "Clipper" / "agent.token"
+
+
+def read_agent_token() -> str:
+    path = token_file()
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 # True opens a console for the download script. Set this to False to hide it again.
 SHOW_DOWNLOAD_CONSOLE = True
 
@@ -321,6 +337,11 @@ def handle(message: dict) -> dict:
         return browse_payload(message)
     if action == "reveal":
         return reveal_payload(message)
+    if action == "token":
+        token = read_agent_token()
+        if not token:
+            return {"ok": False, "error": "Clipper isn't running on this computer."}
+        return {"ok": True, "token": token}
     return {"ok": False, "error": f"Unknown helper action {action}."}
 
 

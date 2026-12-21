@@ -29,4 +29,18 @@ $manifest = @"
 "@
 Set-Content -Path (Join-Path $hostDir "firefox.json") -Value $manifest -Encoding ASCII
 reg add "HKCU\Software\Mozilla\NativeMessagingHosts\com.clipper.host" /ve /d (Join-Path $hostDir "firefox.json") /f | Out-Null
+
+$chromeManifest = @"
+{
+  "name": "com.clipper.host",
+  "description": "Starts Clipper when the extension saves or chooses a folder",
+  "path": "$exe",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://kgekmmpoccjojaimikdjbamifdgdjfph/"]
+}
+"@
+$chromePath = Join-Path $hostDir "chrome.json"
+Set-Content -Path $chromePath -Value $chromeManifest -Encoding ASCII
+reg add "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.clipper.host" /ve /d $chromePath /f | Out-Null
+reg add "HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.clipper.host" /ve /d $chromePath /f | Out-Null
 Write-Output "Native host built and registered."

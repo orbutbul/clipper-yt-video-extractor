@@ -21,6 +21,7 @@ host/job-*.json
 host/history.json
 host/install-ok.txt
 host/ff-*/
+host/chrome.json
 
 _work/
 clips/*

@@ -26,6 +26,21 @@ def test_host_ping_is_ready():
     assert reply["ready"] is True
 
 
+def test_host_token_reads_the_agent_file(tmp_path, monkeypatch):
+    host = load_host()
+    token = tmp_path / "agent.token"
+    token.write_text("secret\n", encoding="utf-8")
+    monkeypatch.setattr(host, "token_file", lambda: token)
+    assert host.handle({"action": "token"}) == {"ok": True, "token": "secret"}
+
+
+def test_host_token_missing(tmp_path, monkeypatch):
+    host = load_host()
+    monkeypatch.setattr(host, "token_file", lambda: tmp_path / "missing")
+    reply = host.handle({"action": "token"})
+    assert reply["ok"] is False
+
+
 def test_host_save_starts_job_script(monkeypatch, tmp_path):
     host = load_host()
     started = {}

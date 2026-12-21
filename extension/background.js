@@ -4,18 +4,36 @@ if (typeof importScripts === "function") {
 
 const ext = globalThis.browser ?? globalThis.chrome;
 const AGENT = "http://127.0.0.1:8734";
+let agentToken = "";
 
-async function agentRequest(path, payload, timeoutMs = 8000) {
+async function loadAgentToken() {
+  if (agentToken) return agentToken;
+  const payload = await nativeHost("token");
+  if (!payload?.ok || !payload.token) {
+    throw new Error(payload?.error || "Clipper isn't running on this computer. Start it, then save again.");
+  }
+  agentToken = payload.token;
+  return agentToken;
+}
+
+async function agentRequest(path, payload, timeoutMs = 8000, retried = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const headers = {};
+    if (payload) headers["Content-Type"] = "application/json";
+    if (path !== "/health") headers["X-Clipper-Token"] = await loadAgentToken();
     const response = await fetch(AGENT + path, {
       method: payload ? "POST" : "GET",
-      headers: payload ? { "Content-Type": "application/json" } : undefined,
+      headers: Object.keys(headers).length ? headers : undefined,
       body: payload ? JSON.stringify(payload) : undefined,
       signal: controller.signal,
     });
     const data = await response.json();
+    if (response.status === 401 && !retried) {
+      agentToken = "";
+      return agentRequest(path, payload, timeoutMs, true);
+    }
     if (!response.ok || data?.ok === false) {
       const error = new Error(data?.error || "The clip didn't start.");
       error.code = data?.code || "";
