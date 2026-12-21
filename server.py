@@ -1,8 +1,7 @@
-"""Local page for saving YouTube clips with yt-dlp."""
+"""Download and cut YouTube clips with yt-dlp and ffmpeg."""
 
 from __future__ import annotations
 
-import atexit
 import json
 import os
 import re
@@ -12,18 +11,15 @@ import sys
 import threading
 import time
 import uuid
-import webbrowser
 from queue import Empty, Queue
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-HOST = "127.0.0.1"
-PORT = 8765
 ROOT = Path(__file__).resolve().parent
 DOWNLOADS = Path.home() / "Downloads"
+CLIP_DIR = ROOT / "clips"
 PRESETS = {
-    "mp4": DOWNLOADS / "Clips",
+    "mp4": CLIP_DIR,
 }
 KNOWN_FORMATS = frozenset({"mp4"})
 VIDEO_FORMATS = {
@@ -51,7 +47,6 @@ MAX_CLIPS = 40
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 console_output = False
 HIDDEN_BIN = ROOT / "hidden-bin"
-PID_FILE = ROOT / "host" / "server.pid"
 JOB_FILE = ROOT / "host" / "job.json"
 YT_DLP = [sys.executable, "-u", "-m", "yt_dlp"]
 YT_DLP_FLAGS = [
@@ -202,13 +197,11 @@ def clear_ytdlp_cache() -> None:
     )
 
 lock = threading.Lock()
-browse_lock = threading.Lock()
 download_gate = threading.Lock()
 jobs: dict[str, dict] = {}
 busy = False
 current_job_id: str | None = None
 active_process: subprocess.Popen | None = None
-produced: set[str] = set()
 
 
 def tool_status() -> dict:
@@ -838,7 +831,7 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
         destination = folder / f"{stem} {number}{suffix}"
         number += 1
     used.add(str(destination).lower())
-    holding = PRESETS.get(ext, DOWNLOADS / "Clips")
+    holding = PRESETS.get(ext, CLIP_DIR)
     holding.mkdir(parents=True, exist_ok=True)
     if holding.resolve() == folder.resolve():
         written = destination
@@ -991,7 +984,6 @@ def run_job(job: dict) -> None:
                         job["progress"] = 100
                         job["progress_text"] = "Saving the clip"
                     destination = export_clip(source, clip, job)
-                    produced.add(str(destination.resolve()))
                     saved_length = duration_of(destination)
                     detail = f"Saved {destination.name}"
                     if saved_length:
@@ -1101,166 +1093,6 @@ def run_job_file(path: Path) -> None:
             pass
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, fmt: str, *args) -> None:
-        return
-
-    def apply_cors(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Allow-Private-Network", "true")
-
-    def send_json(self, code: int, payload: dict) -> None:
-        body = json.dumps(payload).encode("utf-8")
-        try:
-            self.send_response(code)
-            self.apply_cors()
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
-            return
-
-    def do_OPTIONS(self) -> None:
-        self.send_response(204)
-        self.apply_cors()
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    def read_json(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > 1_000_000:
-            raise ValueError("That request is too large.")
-        raw = self.rfile.read(length) if length else b"{}"
-        data = json.loads(raw.decode("utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("The page sent something this server didn't understand.")
-        return data
-
-    def do_GET(self) -> None:
-        path = urlparse(self.path).path
-        if path == "/":
-            page = (ROOT / "index.html").read_bytes()
-            self.send_response(200)
-            self.apply_cors()
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
-            self.end_headers()
-            self.wfile.write(page)
-            return
-        if path == "/api/shutdown":
-            self.send_json(200, {"ok": True})
-            terminate_server()
-            return
-        if path == "/api/health":
-            self.send_json(200, tool_status() | {"presets": {key: str(value) for key, value in PRESETS.items()}})
-            return
-        if path == "/api/folder":
-            file = ROOT / "host" / "last_folder.txt"
-            picked = file.read_text(encoding="utf-8").strip() if file.exists() else ""
-            self.send_json(200, {"path": picked})
-            return
-        if path.startswith("/api/jobs/"):
-            job_id = path.removeprefix("/api/jobs/")
-            with lock:
-                job = jobs.get(job_id)
-                payload = public_job(job) if job else None
-            if payload is None:
-                self.send_json(404, {"error": "That download is no longer here."})
-                return
-            self.send_json(200, payload)
-            return
-        self.send_json(404, {"error": f"Clipper has no page at {path}."})
-
-    def do_POST(self) -> None:
-        global busy, current_job_id
-        path = urlparse(self.path).path
-        try:
-            data = self.read_json()
-        except (json.JSONDecodeError, ValueError) as error:
-            self.send_json(400, {"error": str(error)})
-            return
-        if path == "/api/shutdown":
-            self.send_json(200, {"ok": True})
-            terminate_server()
-            return
-        if path == "/api/jobs":
-            try:
-                clips = clips_from_payload(data.get("clips"))
-            except NameTaken as error:
-                self.send_json(409, {"error": str(error), "code": "name_taken", "path": error.path})
-                return
-            except ValueError as error:
-                self.send_json(400, {"error": str(error)})
-                return
-            job = make_job(clips)
-            begin_job(job)
-            threading.Thread(target=run_job, args=(job,), daemon=True).start()
-            self.send_json(200, {"id": job["id"]})
-            return
-        if path == "/api/exists":
-            try:
-                folder = resolve_folder(str(data.get("folder") or ""))
-                name = str(data.get("name") or "").strip()
-                kind = str(data.get("format") or "mp4").lower()
-                if kind not in KNOWN_FORMATS:
-                    raise ValueError("Format must be mp4.")
-                if not name:
-                    self.send_json(200, {"exists": False, "path": ""})
-                    return
-                path_on_disk = destination_for(folder, name, kind)
-            except ValueError as error:
-                self.send_json(400, {"error": str(error)})
-                return
-            self.send_json(200, {"exists": path_on_disk.exists(), "path": str(path_on_disk)})
-            return
-        if path == "/api/browse":
-            if not browse_lock.acquire(blocking=False):
-                self.send_json(409, {"error": "The folder menu is already open."})
-                return
-            initial = str(data.get("folder") or "")
-            try:
-                try:
-                    chosen = subprocess.run(
-                        [sys.executable, str(ROOT / "server.py"), "--browse", initial],
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        **hidden_kwargs(),
-                    )
-                except OSError as error:
-                    self.send_json(500, {"error": str(error)})
-                    return
-                if chosen.returncode != 0:
-                    detail = (chosen.stderr or "Couldn't open the folder menu.").strip()
-                    self.send_json(500, {"error": detail})
-                    return
-                picked = chosen.stdout.strip()
-                if picked:
-                    try:
-                        (ROOT / "host" / "last_folder.txt").write_text(picked, encoding="utf-8")
-                    except OSError:
-                        pass
-                self.send_json(200, {"path": picked})
-            finally:
-                browse_lock.release()
-            return
-        if path == "/api/reveal":
-            target = str(Path(str(data.get("path") or "")).resolve())
-            with lock:
-                allowed = target in produced
-            if not allowed or not Path(target).exists():
-                self.send_json(404, {"error": "That file isn't one this page just saved."})
-                return
-            subprocess.Popen(["explorer", f"/select,{target}"])
-            self.send_json(200, {"ok": True})
-            return
-        self.send_json(404, {"error": f"Clipper has no page at {path}."})
-
-
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "--browse":
         sys.stdout.write(open_dialog(sys.argv[2] if len(sys.argv) > 2 else ""))
@@ -1270,39 +1102,8 @@ def main() -> None:
         console_output = "--console" in sys.argv
         run_job_file(Path(sys.argv[2]))
         return
-    standby = len(sys.argv) > 1 and sys.argv[1] == "--standby"
-    url = f"http://{HOST}:{PORT}"
-    try:
-        server = ThreadingHTTPServer((HOST, PORT), Handler)
-    except OSError:
-        try:
-            import urllib.request
-
-            with urllib.request.urlopen(url + "/api/health", timeout=1):
-                if not standby:
-                    print(f"Clipper is already open at {url}")
-                    webbrowser.open(url)
-                return
-        except Exception:
-            if not standby:
-                print(f"Port {PORT} is already being used by another program.")
-            sys.exit(1)
-    if not standby:
-        print(f"Clipper is open at {url}")
-        webbrowser.open(url)
-    try:
-        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
-    except OSError:
-        pass
-    kill_stray_downloads()
-    atexit.register(lambda: PID_FILE.unlink(missing_ok=True))
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        if not standby:
-            print("\nStopped.")
-    finally:
-        PID_FILE.unlink(missing_ok=True)
+    print("Start Clipper with Open Clipper.bat. Each save runs server.py --job.")
+    raise SystemExit(1)
 
 
 if __name__ == "__main__":

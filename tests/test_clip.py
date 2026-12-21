@@ -5,6 +5,22 @@ import pytest
 import server
 
 
+def test_blank_folder_uses_project_clips():
+    clips = server.clean_entry(
+        {
+            "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "format": "mp4",
+            "quality": "480",
+            "folder": "",
+            "name": "whole",
+            "start": "0:01",
+            "end": "0:04",
+        },
+        0,
+    )
+    assert Path(clips[0]["folder"]) == server.CLIP_DIR.resolve()
+
+
 def test_clean_entry_blank_times_are_whole_video(tmp_path):
     clips = server.clean_entry(
         {

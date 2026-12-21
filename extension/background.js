@@ -5,9 +5,9 @@ if (typeof importScripts === "function") {
 const ext = globalThis.browser ?? globalThis.chrome;
 const AGENT = "http://127.0.0.1:8734";
 
-async function agentRequest(path, payload) {
+async function agentRequest(path, payload, timeoutMs = 8000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(AGENT + path, {
       method: payload ? "POST" : "GET",
@@ -19,7 +19,10 @@ async function agentRequest(path, payload) {
     if (!response.ok || data?.ok === false) throw new Error(data?.error || "The clip didn't start.");
     return data;
   } catch (error) {
-    if (error?.name === "AbortError" || /fetch|NetworkError|Failed to fetch|aborted/i.test(String(error?.message || error))) {
+    if (error?.name === "AbortError") {
+      throw new Error("Clipper did not answer. Start it, then save again.");
+    }
+    if (/fetch|NetworkError|Failed to fetch|aborted/i.test(String(error?.message || error))) {
       throw new Error("Clipper isn't running on this computer. Start it, then save again.");
     }
     throw error;
@@ -242,32 +245,28 @@ async function browseFolder(folder) {
 }
 
 async function saveClip(clip) {
-  await ext.storage.local.set({ saveStatus: "Saving…", saveKind: "" });
   const payload = await agentRequest("/save", {
     clip: {
       url: clip.url,
       format: clip.format,
       quality: clip.quality,
-        folder: clip.folder,
-        videoTitle: clip.videoTitle || "",
-        name_conflict: clip.name_conflict || "number",
+      folder: clip.folder,
+      videoTitle: clip.videoTitle || "",
+      name_conflict: "number",
       pad_before: clip.pad_before || 0,
       pad_after: clip.pad_after || 0,
       download_mode: clip.download_mode || "auto",
       parts: [{ name: clip.name, start: clip.start, end: clip.end }],
     },
-  });
+  }, 2000);
   if (!payload?.id) throw new Error(payload?.error || "The clip didn't start.");
   await ext.storage.local.set({
     folder: clip.folder,
     customFolder: clip.folder,
     format: clip.format,
     quality: clip.quality,
-    jobId: payload.id,
-    saveStatus: "Saving…",
-    saveKind: "",
   });
-  return { ok: true, id: payload.id, message: "Saving…" };
+  return { ok: true, id: payload.id, queued: payload.queued || 1, message: "Sent to Clipper" };
 }
 
 ext.runtime.onMessage.addListener((message, sender) => {
@@ -286,11 +285,9 @@ ext.runtime.onMessage.addListener((message, sender) => {
     return fileExists(message).catch((error) => ({ error: failureText(error) }));
   }
   if (message?.type === "save") {
-    return saveClip(message.clip).catch(async (error) => {
-      const text = failureText(error);
-      await ext.storage.local.set({ saveStatus: text, saveKind: "error" });
-      return { error: text };
-    });
+    return saveClip(message.clip).catch((error) => ({
+      error: error?.message || "Clipper did not answer. Start it, then save again.",
+    }));
   }
   if (message?.type === "job") {
     const id = encodeURIComponent(message.id || "");

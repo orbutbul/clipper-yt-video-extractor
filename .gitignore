@@ -23,6 +23,11 @@ host/install-ok.txt
 host/ff-*/
 
 _work/
+clips/*
+!clips/.gitkeep
 scripts/_bench_out/
+dist/
 *.part
 tests/live/output/
+ui/node_modules/
+ui/dist/

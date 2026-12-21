@@ -1,0 +1,11 @@
+/// <reference types="vite/client" />
+
+interface ClipperApi {
+  pick_folder: (itemId: string, start: string) => Promise<string>;
+  open_path: (path: string) => Promise<void>;
+  rename: (itemId: string, name: string) => Promise<boolean>;
+}
+
+interface Window {
+  pywebview?: { api: ClipperApi };
+}

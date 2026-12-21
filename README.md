@@ -5,8 +5,8 @@ Mark a start and end while a YouTube video is playing, then save that span as an
 ## What you get
 
 - A Firefox toolbar popup: video title, file name, in and out marks, a folder, and Save
-- A desktop window with the clip being saved, a queue, a rough progress bar, a log, and clips you have already saved
-- Downloads that run in the background. The finished file is written to `Downloads\Clips`, then moved to the folder you chose
+- A desktop window with the clip being saved, a queue, a rough progress bar, a log, and clips you have already saved. The window is shown in WebView2
+- Downloads that run in the background. The finished file is written to the project's `clips` folder, then moved to the folder you chose
 
 Press **I** for the start and **O** for the end. If the pointer is over the timeline, that time is used. Otherwise the playhead is used.
 
@@ -27,9 +27,29 @@ py -3 -m pip install -r requirements.txt
 
 ffmpeg and Node have to be on `PATH`. They are not installed by pip.
 
-## Start it
+## Install on Windows
+
+Install [Inno Setup 6](https://jrsoftware.org/isdl.php), then build the installer:
 
 ```powershell
+.\installer\build.ps1
+```
+
+`dist\ClipperSetup.exe` copies Clipper onto this PC, installs yt-dlp, and installs ffmpeg and Node with winget when they are missing. It also tells Firefox to load the add-on every time Firefox starts, so it is still there after you close the browser. Quit Firefox completely once after installing, then open it again. Start Clipper from the desktop icon before you save.
+
+Python 3.11 or newer has to be installed first. The installer uses the `py` launcher.
+
+Chrome, Edge, and the other Chromium browsers do not have Firefox's Install Add-on From File button. A normal Chrome install also refuses a packed extension that did not come from the Chrome Web Store. Turn on Developer mode at `chrome://extensions` or `edge://extensions`, choose Load unpacked, and pick the `extension` folder. That unpacked add-on stays loaded after the browser closes. Firefox's about:debugging load does not.
+
+## Start it
+
+Build the window once, then start Clipper:
+
+```powershell
+cd ui
+npm install
+npm run build
+cd ..
 .\Open Clipper.bat
 ```
 
@@ -37,17 +57,15 @@ That opens the Clipper window. Leave it open while you save. Closing the window 
 
 Load `extension/manifest.json` from `about:debugging` as a temporary add-on. After a change to the add-on, reload it there and refresh the YouTube tab.
 
-The popup can leave the folder blank. A blank folder means `Downloads\Clips`. Typing a folder, or picking one in the Clipper window, is where the finished file is moved.
+The popup can leave the folder blank. A blank folder means the `clips` folder next to `server.py`. Typing a folder, or picking one in the Clipper window, is where the finished file is moved.
 
 Quality, padding, and the download mode still live on the add-on settings page: **about:addons → Clipper → Preferences**.
-
-There is also a local page at [http://127.0.0.1:8765](http://127.0.0.1:8765). The toolbar Save button does not use it.
 
 ## How a save moves
 
 1. The add-on sends the link, marks, name, and folder to `http://127.0.0.1:8734`.
 2. The window queues that save and runs one download at a time.
-3. yt-dlp fetches the media, then ffmpeg writes the clip into `Downloads\Clips`.
+3. yt-dlp fetches the media, then ffmpeg writes the clip into the project's `clips` folder.
 4. When the file is finished, Clipper moves it to the folder you chose.
 
 The bar sits near 20% when the download starts and near 90% when that download finishes. The rest of the bar is finding the video, cutting, and moving the file. The percent is a guide, not a byte count.
@@ -55,10 +73,10 @@ The bar sits near 20% when the download starts and near 90% when that download f
 ## Repository layout
 
 ```
-host/agent.py        The program Firefox talks to, and the window
+host/agent.py        The program Firefox talks to, and the WebView2 window
+ui/                  The window face: React, Tailwind, and the built files
 server.py            yt-dlp and ffmpeg
 extension/           Firefox add-on
-index.html           Optional local page on port 8765
 host/                Native-messaging helper used by the settings page
 scripts/             Build and test helpers
 ```

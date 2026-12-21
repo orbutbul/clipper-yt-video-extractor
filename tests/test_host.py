@@ -215,3 +215,33 @@ def test_clips_from_payload_reads_times(tmp_path):
     )
     assert clips[0]["start"] == 1.0
     assert clips[0]["end"] == 4.0
+
+
+def test_place_file_numbers_a_taken_name(tmp_path):
+    agent_path = ROOT / "host" / "agent.py"
+    spec = importlib.util.spec_from_file_location("clipper_agent_place", agent_path)
+    agent = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(agent)
+    source = tmp_path / "hold" / "zoo.mp4"
+    source.parent.mkdir()
+    source.write_bytes(b"clip")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "zoo.mp4").write_bytes(b"old")
+    moved = Path(agent.place_file(str(source), str(dest)))
+    assert moved == dest / "zoo 2.mp4"
+    assert moved.read_bytes() == b"clip"
+    assert not source.exists()
+
+
+def test_place_file_leaves_blank_folder_alone(tmp_path):
+    agent_path = ROOT / "host" / "agent.py"
+    spec = importlib.util.spec_from_file_location("clipper_agent_blank", agent_path)
+    agent = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(agent)
+    source = tmp_path / "zoo.mp4"
+    source.write_bytes(b"clip")
+    assert agent.place_file(str(source), "") == str(source)
+    assert source.exists()

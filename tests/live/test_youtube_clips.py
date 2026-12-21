@@ -1,6 +1,6 @@
 """Live Clipper cases against real YouTube videos.
 
-These hit the local server the same way the web UI and Firefox add-on do.
+These run the download the same way Clipper does after a save is queued.
 They are skipped unless you pass -m live (see scripts/run-live-tests.ps1).
 Files land in a temp folder and are deleted when the suite ends.
 """
@@ -10,10 +10,7 @@ import shutil
 import subprocess
 import threading
 import time
-from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
 import pytest
 
@@ -25,22 +22,6 @@ STALE_OUTPUT = Path(__file__).resolve().parent / "output"
 
 def load_cases() -> list[dict]:
     return json.loads(CASES.read_text(encoding="utf-8"))
-
-
-def request(method: str, url: str, payload: dict | None = None) -> tuple[int, dict]:
-    data = None if payload is None else json.dumps(payload).encode()
-    headers = {"Content-Type": "application/json"} if payload is not None else {}
-    req = Request(url, data=data, method=method, headers=headers)
-    try:
-        with urlopen(req, timeout=30) as response:
-            return response.status, json.loads(response.read().decode())
-    except HTTPError as error:
-        body = error.read().decode()
-        try:
-            parsed = json.loads(body)
-        except json.JSONDecodeError:
-            parsed = {"error": body}
-        return error.code, parsed
 
 
 def probe(path: Path) -> dict:
@@ -90,33 +71,24 @@ def clipper(tmp_path_factory):
         pytest.skip("Missing " + ", ".join(missing))
     if shutil.which("ffprobe") is None:
         pytest.skip("ffprobe is not on PATH")
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
     root = tmp_path_factory.mktemp("clipper-live")
     if STALE_OUTPUT.exists():
         shutil.rmtree(STALE_OUTPUT, ignore_errors=True)
     try:
-        yield f"http://127.0.0.1:{httpd.server_address[1]}", root
+        yield root
     finally:
-        httpd.shutdown()
-        httpd.server_close()
         shutil.rmtree(root, ignore_errors=True)
         if STALE_OUTPUT.exists():
             shutil.rmtree(STALE_OUTPUT, ignore_errors=True)
 
 
-def wait_for_job(base: str, job_id: str, timeout: float = 240) -> dict:
+def wait_for_job(job: dict, timeout: float = 240) -> dict:
     deadline = time.time() + timeout
-    last = {}
     while time.time() < deadline:
-        status, last = request("GET", f"{base}/api/jobs/{job_id}")
-        if status != 200:
-            raise AssertionError(last.get("error") or f"job {job_id} disappeared")
-        if last.get("status") != "running":
-            return last
+        if job.get("status") != "running":
+            return server.public_job(job)
         time.sleep(1)
-    raise AssertionError(f"Clipper was still running after {timeout:.0f}s: {last}")
+    raise AssertionError(f"Clipper was still running after {timeout:.0f}s: {server.public_job(job)}")
 
 
 def assert_quality(saved: Path, info: dict, case: dict, part: dict) -> None:
@@ -156,7 +128,7 @@ def assert_quality(saved: Path, info: dict, case: dict, part: dict) -> None:
 @pytest.mark.live
 @pytest.mark.parametrize("case", load_cases(), ids=lambda case: case["id"])
 def test_clipper_saves_expected_youtube_clip(clipper, case):
-    base, root = clipper
+    root = clipper
     folder = root / case["id"]
     if folder.exists():
         shutil.rmtree(folder)
@@ -176,28 +148,33 @@ def test_clipper_saves_expected_youtube_clip(clipper, case):
         ]
     }
     try:
-        status, body = request("POST", f"{base}/api/jobs", payload)
-        if status == 409:
-            time.sleep(2)
-            status, body = request("POST", f"{base}/api/jobs", payload)
-
         expect_error = case.get("expect_error")
-        if expect_error == "rejected":
-            assert status == 400, body
-            assert case["error_match"] in body.get("error", "")
-            return
+        try:
+            clips = server.clips_from_payload(payload["clips"])
+        except ValueError as error:
+            if expect_error == "rejected":
+                assert case["error_match"] in str(error)
+                return
+            raise
 
-        assert status == 200, body.get("error") or status
-        job = wait_for_job(base, body["id"])
+        if expect_error == "rejected":
+            raise AssertionError("Clipper accepted a save that should have been rejected")
+
+        job = server.make_job(clips)
+        server.begin_job(job)
+        worker = threading.Thread(target=server.run_job, args=(job,))
+        worker.start()
+        finished = wait_for_job(job)
+        worker.join(timeout=5)
         if expect_error == "failed":
-            clip = job["clips"][0]
+            clip = finished["clips"][0]
             assert clip["state"] == "error", clip
             assert case["error_match"] in (clip.get("message") or "")
             return
 
-        assert len(job["clips"]) == len(parts)
-        for clip, part in zip(job["clips"], parts, strict=True):
-            assert clip["state"] == "done", clip.get("message") or job.get("error") or "clip failed"
+        assert len(finished["clips"]) == len(parts)
+        for clip, part in zip(finished["clips"], parts, strict=True):
+            assert clip["state"] == "done", clip.get("message") or finished.get("error") or "clip failed"
             saved = Path(clip["path"])
             assert saved.exists(), f"missing {saved}"
             assert saved.stat().st_size > 1000

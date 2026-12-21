@@ -98,7 +98,6 @@ function persistFolder(path) {
 
 function rememberStatus(text, kind) {
   setStatus(text, kind);
-  ext.storage.local.set({ saveStatus: text || "", saveKind: kind || "" });
 }
 
 nameEl.addEventListener("input", () => {
@@ -128,50 +127,16 @@ async function refreshAlive() {
   paintAlive(await probeClipperServer());
 }
 
-async function resolveSaveName(folder, format, requested, title, policy) {
-  let name = String(requested || "").trim() || String(title || "").trim() || "Clip";
-  while (true) {
-    let taken = false;
-    try {
-      const check = await ext.runtime.sendMessage({ type: "exists", folder, name, format });
-      if (check?.error) return { name, policy };
-      taken = !!check?.exists;
-    } catch {
-      return { name, policy };
-    }
-    if (!taken) return { name, policy };
-    if (policy === "stop") {
-      alert(`A file named ${name} is already in that folder.`);
-      return null;
-    }
-    const next = prompt(`A file named ${name} is already in that folder. Enter a new name.`, name);
-    if (next == null) return null;
-    name = next.trim();
-    if (!name) {
-      alert("Enter a name for the clip.");
-    }
-  }
-}
-
 saveButton.addEventListener("click", async () => {
   if (!current?.url || !clipSaveAllowed(current.inTime, current.outTime)) return;
   saveButton.disabled = true;
-  rememberStatus("Saving…", "");
+  rememberStatus("Sending…", "");
   try {
-    const stored = await ext.storage.local.get(["downloadMode", "padBefore", "padAfter", "nameConflict"]);
+    const stored = await ext.storage.local.get(["downloadMode", "padBefore", "padAfter"]);
     const choice = parseClipChoice(formatEl.value);
     const format = choice.format;
     const folder = clipSaveFolder(folderEl.value);
-    const policy = stored.nameConflict === "stop" ? "stop" : "ask";
-    const resolved = await resolveSaveName(folder, format, nameEl.value, current.title, policy);
-    if (!resolved) {
-      rememberStatus("The clip wasn't saved.", "");
-      return;
-    }
-    if (resolved.name !== nameEl.value.trim()) {
-      nameEl.value = resolved.name;
-      ext.storage.local.set({ clipName: resolved.name });
-    }
+    const name = nameEl.value.trim() || String(current.title || "").trim() || "Clip";
     const padded = applyPadding(current.inTime, current.outTime, stored.padBefore, stored.padAfter);
     const result = await ext.runtime.sendMessage({
       type: "save",
@@ -180,20 +145,19 @@ saveButton.addEventListener("click", async () => {
         format,
         quality: choice.quality,
         folder,
-        name: resolved.name,
+        name,
         videoTitle: current.title || "",
         start: formatTime(padded.start),
         end: formatTime(padded.end),
         pad_before: 0,
         pad_after: 0,
-        name_conflict: resolved.policy,
         download_mode: stored.downloadMode || "auto",
       },
     });
     if (result?.error) rememberStatus(result.error, "error");
-    else rememberStatus("Saving…", "");
+    else rememberStatus(result?.message || "Sent to Clipper", "ok");
   } catch (error) {
-    rememberStatus(error.message || "The clip wasn't saved.", "error");
+    rememberStatus(error.message || "Clipper did not answer. Start it, then save again.", "error");
   } finally {
     saveButton.disabled = !clipSaveAllowed(current?.inTime, current?.outTime);
   }
@@ -201,9 +165,6 @@ saveButton.addEventListener("click", async () => {
 
 ext.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  if (changes.saveStatus || changes.saveKind) {
-    setStatus(changes.saveStatus?.newValue ?? statusEl.textContent, changes.saveKind?.newValue ?? statusEl.className);
-  }
   if (changes.markInKey || changes.markOutKey) {
     markKeys = clipMarkKeys({
       markInKey: changes.markInKey?.newValue ?? markKeys.inKey,
@@ -222,38 +183,15 @@ ext.storage.onChanged.addListener((changes, area) => {
   loadState();
 });
 
-function jobLine(job) {
-  const clip = job?.clips?.[0];
-  const busy = job?.status === "running" || ["queued", "downloading", "saving"].includes(clip?.state);
-  if (busy) return { text: "Saving…", kind: "" };
-  if (clip?.state === "done" || job?.status === "done") return { text: clip?.message || "Saved.", kind: "ok" };
-  return { text: clip?.message || job?.error || "The clip wasn't saved.", kind: "error" };
-}
-
-async function showSavedJob() {
-  const stored = await ext.storage.local.get("jobId");
-  if (!stored.jobId) return;
-  try {
-    const job = await ext.runtime.sendMessage({ type: "job", id: stored.jobId });
-    if (!job || job.error || job.ok === false) return;
-    const line = jobLine(job);
-    rememberStatus(line.text, line.kind);
-  } catch {
-    /* Keep the status saved from the last open. */
-  }
-}
-
 async function restore() {
-  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "clipName", "saveStatus", "saveKind", "markInKey", "markOutKey"]);
+  const stored = await ext.storage.local.get(["folder", "customFolder", "format", "quality", "clipName", "markInKey", "markOutKey"]);
   defaultFolder = CLIPPER_DEFAULT_FOLDER;
   markKeys = clipMarkKeys(stored);
   const format = stored.format && CLIPPER_FORMAT_LABELS[stored.format] ? stored.format : "mp4";
   fillFormatSelect(formatEl, format, stored.quality || defaultQuality(format));
   folderEl.value = clipDisplayFolder(stored.customFolder || stored.folder);
   nameEl.value = stored.clipName || "";
-  if (stored.saveStatus) setStatus(stored.saveStatus, stored.saveKind || "");
   await loadState();
-  await showSavedJob();
   await refreshAlive();
 }
 

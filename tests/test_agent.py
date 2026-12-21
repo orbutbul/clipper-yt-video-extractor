@@ -1,0 +1,214 @@
+import importlib.util
+import json
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+AGENT_PATH = ROOT / "host" / "agent.py"
+
+
+def load_agent(name: str):
+    spec = importlib.util.spec_from_file_location(name, AGENT_PATH)
+    agent = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(agent)
+    return agent
+
+
+def get(url: str):
+    try:
+        with urlopen(url, timeout=3) as response:
+            return response.status, json.loads(response.read().decode())
+    except HTTPError as error:
+        return error.code, json.loads(error.read().decode())
+
+
+def post(url: str, payload: dict):
+    raw = json.dumps(payload).encode()
+    request = Request(url, data=raw, method="POST", headers={"Content-Type": "application/json"})
+    try:
+        with urlopen(request, timeout=3) as response:
+            return response.status, json.loads(response.read().decode())
+    except HTTPError as error:
+        return error.code, json.loads(error.read().decode())
+
+
+@pytest.fixture
+def agent_api(monkeypatch, tmp_path):
+    agent = load_agent("clipper_agent_api")
+    monkeypatch.setattr(agent, "HOST_DIR", tmp_path)
+    monkeypatch.setattr(agent.native, "JOB_FILE", tmp_path / "job.json")
+    monkeypatch.setattr(agent, "pending", [])
+    monkeypatch.setattr(agent, "current", None)
+    # The queue is already marked running so a save does not start a download.
+    monkeypatch.setattr(agent, "worker_started", True)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        yield agent, base
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def save_body(**extra):
+    clip = {
+        "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        "format": "mp4",
+        "quality": "1080",
+        "folder": "",
+        "videoTitle": "Me at the zoo",
+        "parts": [{"name": "zoo", "start": "0:01", "end": "0:04"}],
+    }
+    clip.update(extra)
+    return {"clip": clip}
+
+
+def test_agent_health(agent_api):
+    _agent, base = agent_api
+    status, body = get(f"{base}/health")
+    assert status == 200
+    assert body["ok"] is True
+
+
+def test_agent_save_queues_the_clip(agent_api):
+    agent, base = agent_api
+    status, body = post(f"{base}/save", save_body())
+    assert status == 200
+    assert body["ok"] is True
+    assert body["id"]
+    assert body["queued"] == 1
+    assert len(agent.pending) == 1
+    assert agent.pending[0]["title"] == "Me at the zoo"
+    assert agent.pending[0]["start"] == "0:01"
+    assert agent.pending[0]["end"] == "0:04"
+    assert agent.pending[0]["folder"] == ""
+
+
+def test_agent_save_queues_a_second_clip(agent_api):
+    agent, base = agent_api
+    first = post(f"{base}/save", save_body())[1]
+    second = post(f"{base}/save", save_body(videoTitle="Later"))[1]
+    assert first["id"] != second["id"]
+    assert second["queued"] == 2
+    assert [item["title"] for item in agent.pending] == ["Me at the zoo", "Later"]
+
+
+def test_agent_save_rejects_empty_body(agent_api):
+    _agent, base = agent_api
+    status, body = post(f"{base}/save", {})
+    assert status == 200
+    assert body["ok"] is False
+    assert "No clip" in body["error"]
+
+
+def test_agent_save_rejects_missing_link(agent_api):
+    agent, base = agent_api
+    status, body = post(f"{base}/save", save_body(url=""))
+    assert status == 200
+    assert body["ok"] is False
+    assert "link" in body["error"]
+    assert agent.pending == []
+
+
+def test_agent_save_rejects_missing_marks(agent_api):
+    agent, base = agent_api
+    status, body = post(f"{base}/save", save_body(parts=[{"name": "zoo", "start": "0:01", "end": ""}]))
+    assert status == 200
+    assert body["ok"] is False
+    assert "mark" in body["error"]
+    assert agent.pending == []
+
+
+def test_agent_save_rejects_bad_json(agent_api):
+    _agent, base = agent_api
+    request = Request(f"{base}/save", data=b"{", method="POST", headers={"Content-Type": "application/json"})
+    try:
+        with urlopen(request, timeout=3) as response:
+            status, body = response.status, json.loads(response.read().decode())
+    except HTTPError as error:
+        status, body = error.code, json.loads(error.read().decode())
+    assert status == 400
+    assert body["ok"] is False
+
+
+def test_agent_job_missing(agent_api):
+    _agent, base = agent_api
+    status, body = get(f"{base}/job?id=missing")
+    assert status == 404
+    assert body["ok"] is False
+
+
+def test_agent_unknown_path(agent_api):
+    _agent, base = agent_api
+    status, body = get(f"{base}/nope")
+    assert status == 404
+    assert body["ok"] is False
+
+
+def test_window_state_shows_history(agent_api):
+    agent, base = agent_api
+    agent.history = [
+        {
+            "id": "saved1",
+            "name": "zoo",
+            "title": "Me at the zoo",
+            "start": "0:01",
+            "end": "0:04",
+            "folder": "",
+            "path": "clips/zoo.mp4",
+        }
+    ]
+    status, body = get(f"{base}/window")
+    assert status == 200
+    assert body["ok"] is True
+    assert body["status"] == "Saved"
+    assert body["clip"]["name"] == "zoo"
+    assert body["history"][0]["title"] == "Me at the zoo"
+
+
+def test_window_rename_updates_a_queued_clip(agent_api):
+    agent, base = agent_api
+    saved = post(f"{base}/save", save_body())[1]
+    status, body = post(f"{base}/window/rename", {"id": saved["id"], "name": "opening"})
+    assert status == 200
+    assert body["ok"] is True
+    assert agent.pending[0]["name"] == "opening"
+    assert agent.pending[0]["payload"][0]["parts"][0]["name"] == "opening"
+
+
+def test_cancelled_folder_pick_does_not_open_a_second_dialog(monkeypatch):
+    agent = load_agent("clipper_agent_pick")
+
+    class FakeWindow:
+        def create_file_dialog(self, *_args, **_kwargs):
+            return None
+
+    opened = {"tk": False}
+
+    def fake_tk(_initial: str) -> str:
+        opened["tk"] = True
+        return "C:/should-not-open"
+
+    monkeypatch.setattr(agent, "ui_window", FakeWindow())
+    monkeypatch.setattr(agent, "tk_pick_folder", fake_tk)
+    assert agent.pick_folder_for("saved1", "") == ""
+    assert opened["tk"] is False
+
+
+def test_stage_progress_marks_saved_and_downloading():
+    agent = load_agent("clipper_agent_progress")
+    done = {"id": "a", "busy": False, "done": True}
+    assert agent.stage_progress({"ok": True, "id": "a", "status": "done", "clips": [{"state": "done"}]}, done, 1)[0] == 100.0
+    busy = {"id": "a", "busy": True}
+    job = {"ok": True, "id": "a", "status": "running", "progress": 50, "clips": [{"state": "downloading", "message": "Downloading"}]}
+    percent, label = agent.stage_progress(job, busy, 1)
+    assert percent == 55.0
+    assert label == "Downloading"

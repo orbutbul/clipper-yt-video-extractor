@@ -18,6 +18,19 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parent.parent
 HOST_DIR = Path(__file__).resolve().parent
 ADDRESS = ("127.0.0.1", 8734)
+UI_DIST = ROOT / "ui" / "dist"
+UI_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json",
+    ".woff2": "font/woff2",
+    ".map": "application/json",
+}
+_phase = {"id": "", "since": 0.0}
+ui_window = None
+_pick_lock = threading.Lock()
 # The download runs behind the window. Set this True to show its console again.
 SHOW_DOWNLOAD_WINDOW = False
 
@@ -146,6 +159,39 @@ def apply_folder(item_id: str, folder: str) -> None:
                 last_card["path"] = place_file(str(last_card["path"]), folder)
             except OSError:
                 pass
+
+
+def rename_item(item_id: str, name: str) -> bool:
+    value = name.strip()
+    if not item_id or not value:
+        return False
+    with queue_lock:
+        for item in pending:
+            if item.get("id") == item_id:
+                set_part_name(item, value)
+                return True
+        if current and current.get("id") == item_id:
+            current["rename_to"] = value
+            set_part_name(current, value)
+            return True
+    saved = load_history()
+    for record in saved:
+        if record.get("id") != item_id or not record.get("path"):
+            continue
+        try:
+            record["path"] = rename_file(str(record["path"]), value)
+        except OSError:
+            return False
+        record["name"] = value
+        save_history()
+        if last_card.get("id") == item_id:
+            last_card["name"] = value
+            last_card["path"] = record["path"]
+        return True
+    if last_card.get("id") == item_id:
+        last_card["name"] = value
+        return True
+    return False
 
 
 def rename_file(path: str, name: str) -> str:
@@ -294,6 +340,14 @@ def accept_save(message: dict) -> dict:
         payload = [clip]
     else:
         return {"ok": False, "error": "No clip to save."}
+    first = payload[0] if isinstance(payload[0], dict) else {}
+    if not str(first.get("url") or "").strip():
+        return {"ok": False, "error": "That save is missing the video link."}
+    part = (first.get("parts") or [{}])[0] if isinstance(first.get("parts"), list) else first
+    if not isinstance(part, dict):
+        part = {}
+    if not str(part.get("start") or first.get("start") or "").strip() or not str(part.get("end") or first.get("end") or "").strip():
+        return {"ok": False, "error": "That save is missing the in or out mark."}
     job_id = uuid.uuid4().hex[:12]
     facts = clip_facts(payload)
     item = {"id": job_id, "label": facts["name"], "payload": payload, "started": False, **facts}
@@ -339,6 +393,41 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_file(self, path: Path) -> None:
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", UI_TYPES.get(path.suffix, "application/octet-stream"))
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def read_json(self) -> dict | None:
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            message = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            return None
+        return message if isinstance(message, dict) else None
+
+    def serve_ui(self, request_path: str) -> bool:
+        if not UI_DIST.is_dir():
+            return False
+        relative = "index.html" if request_path in {"", "/"} else request_path.lstrip("/")
+        target = (UI_DIST / relative).resolve()
+        try:
+            target.relative_to(UI_DIST.resolve())
+        except ValueError:
+            return False
+        if target.is_file():
+            self.send_file(target)
+            return True
+        if request_path in {"", "/"}:
+            index = UI_DIST / "index.html"
+            if index.is_file():
+                self.send_file(index)
+                return True
+        return False
+
     def do_GET(self) -> None:
         path = urlparse(self.path)
         if path.path == "/health":
@@ -349,25 +438,41 @@ class Handler(BaseHTTPRequestHandler):
             reply = job_status(job_id)
             self.send_json(200 if reply.get("ok") else 404, reply)
             return
+        if path.path == "/window":
+            self.send_json(200, window_state())
+            return
+        if self.serve_ui(path.path):
+            return
         self.send_json(404, {"ok": False, "error": "Unknown request."})
 
     def do_POST(self) -> None:
-        if urlparse(self.path).path != "/save":
-            self.send_json(404, {"ok": False, "error": "Unknown request."})
+        route = urlparse(self.path).path
+        if route == "/save":
+            message = self.read_json()
+            if message is None:
+                self.send_json(400, {"ok": False, "error": "Clipper couldn't read that save."})
+                return
+            try:
+                self.send_json(200, accept_save(message))
+            except OSError as error:
+                self.send_json(500, {"ok": False, "error": str(error)})
             return
-        length = int(self.headers.get("Content-Length") or 0)
-        try:
-            message = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
-        except json.JSONDecodeError:
-            self.send_json(400, {"ok": False, "error": "Clipper couldn't read that save."})
+        if route == "/window/rename":
+            message = self.read_json() or {}
+            ok = rename_item(str(message.get("id") or ""), str(message.get("name") or ""))
+            self.send_json(200, {"ok": ok})
             return
-        if not isinstance(message, dict):
-            self.send_json(400, {"ok": False, "error": "Clipper couldn't read that save."})
+        if route == "/window/pick":
+            message = self.read_json() or {}
+            folder = pick_folder_for(str(message.get("id") or ""), str(message.get("start") or ""))
+            self.send_json(200, {"ok": bool(folder), "folder": folder})
             return
-        try:
-            self.send_json(200, accept_save(message))
-        except OSError as error:
-            self.send_json(500, {"ok": False, "error": str(error)})
+        if route == "/window/open":
+            message = self.read_json() or {}
+            open_place(str(message.get("path") or ""))
+            self.send_json(200, {"ok": True})
+            return
+        self.send_json(404, {"ok": False, "error": "Unknown request."})
 
 
 def describe(job: dict | None) -> tuple[str, str]:
@@ -422,6 +527,99 @@ def queue_rows() -> list[dict]:
     return rows
 
 
+def window_state() -> dict:
+    job = job_status("")
+    clip = shown_clip(job if job.get("ok") else {})
+    state_title, _body = describe(job if job.get("ok") else None)
+    if clip:
+        if clip.get("busy") and not (
+            job.get("ok")
+            and job.get("id") == clip.get("id")
+            and (job.get("status") == "done" or str((job.get("clips") or [{}])[0].get("state") or "") == "done")
+        ):
+            state_title = "Saving…"
+        elif clip.get("failed"):
+            state_title = "Not saved"
+        elif clip.get("done"):
+            state_title = "Saved"
+    else:
+        state_title = "Ready"
+    clip_id = str((clip or {}).get("id") or "")
+    now = time.time()
+    if clip_id != _phase["id"]:
+        _phase["id"] = clip_id
+        _phase["since"] = now
+    percent, activity = stage_progress(job, clip, now - _phase["since"])
+    public_clip = None
+    if clip:
+        public_clip = {
+            key: clip.get(key)
+            for key in ("id", "name", "title", "start", "end", "folder", "path", "busy", "done", "failed")
+        }
+    return {
+        "ok": True,
+        "status": state_title,
+        "clip": public_clip,
+        "queue": [
+            {key: row.get(key) for key in ("id", "name", "title", "start", "end", "folder", "path")}
+            for row in queue_rows()
+        ],
+        "history": load_history(),
+        "progress": percent,
+        "activity": activity,
+        "log": [str(line) for line in (job.get("log") or [])] if job.get("ok") else [],
+    }
+
+
+def folder_start(start: str) -> Path:
+    initial = Path(start) if start else ROOT / "clips"
+    if initial.is_file() or not initial.exists():
+        initial = initial.parent if initial.parent.exists() else ROOT / "clips"
+    return initial
+
+
+def tk_pick_folder(initial: str) -> str:
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        chosen = filedialog.askdirectory(parent=root, initialdir=initial, title="Choose a folder", mustexist=False) or ""
+        root.destroy()
+        return chosen
+    except Exception:
+        return ""
+
+
+def pick_folder_for(item_id: str, start: str) -> str:
+    if not item_id:
+        return ""
+    if not _pick_lock.acquire(blocking=False):
+        return ""
+    try:
+        initial = str(folder_start(start))
+        chosen = ""
+        if ui_window is not None:
+            # A cancel returns nothing. Opening the fallback dialog after that
+            # would show a second folder window.
+            try:
+                import webview
+
+                result = ui_window.create_file_dialog(webview.FOLDER_DIALOG, directory=initial)
+            except Exception:
+                result = None
+            chosen = result[0] if result else ""
+        else:
+            chosen = tk_pick_folder(initial)
+        if chosen:
+            apply_folder(item_id, chosen)
+        return chosen
+    finally:
+        _pick_lock.release()
+
+
 def stage_progress(job: dict, clip: dict | None, elapsed: float) -> tuple[float, str]:
     """A rough bar: a little while it prepares, most of the bar while bytes move, then the end."""
     if not clip:
@@ -450,7 +648,54 @@ def stage_progress(job: dict, clip: dict | None, elapsed: float) -> tuple[float,
     return min(20.0, 2.0 + elapsed * 1.6), words or "Starting download…"
 
 
+class WindowApi:
+    def pick_folder(self, item_id: str, start: str = "") -> str:
+        return pick_folder_for(str(item_id or ""), str(start or ""))
+
+    def open_path(self, path: str) -> None:
+        open_place(str(path or ""))
+
+    def rename(self, item_id: str, name: str) -> bool:
+        return rename_item(str(item_id or ""), str(name or ""))
+
+
+def run_webview(server: ThreadingHTTPServer) -> bool:
+    global ui_window
+    index = UI_DIST / "index.html"
+    if not index.is_file():
+        return False
+    try:
+        import webview
+    except ImportError:
+        return False
+    api = WindowApi()
+    ui_window = webview.create_window(
+        "Clipper",
+        f"http://{ADDRESS[0]}:{ADDRESS[1]}/",
+        js_api=api,
+        width=1120,
+        height=740,
+        min_size=(960, 640),
+        background_color="#0c1117",
+        text_select=True,
+    )
+
+    def close() -> None:
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    ui_window.events.closed += close
+    webview.start(gui="edgechromium")
+    ui_window = None
+    return True
+
+
 def run_window(server: ThreadingHTTPServer) -> None:
+    if run_webview(server):
+        return
+    run_tk_window(server)
+
+
+def run_tk_window(server: ThreadingHTTPServer) -> None:
     import tkinter as tk
     from tkinter import filedialog, ttk
 
@@ -784,9 +1029,9 @@ def run_window(server: ThreadingHTTPServer) -> None:
     def choose_location(item_id: str, start: str) -> None:
         if not item_id:
             return
-        initial = Path(start) if start else Path.home() / "Downloads"
+        initial = Path(start) if start else ROOT / "clips"
         if initial.is_file() or not initial.exists():
-            initial = initial.parent if initial.parent.exists() else Path.home() / "Downloads"
+            initial = initial.parent if initial.parent.exists() else ROOT / "clips"
         chosen = filedialog.askdirectory(parent=root, initialdir=str(initial), title="Choose a folder", mustexist=False)
         if not chosen:
             return
