@@ -45,6 +45,8 @@ def agent_api(monkeypatch, tmp_path):
     monkeypatch.setattr(agent.native, "JOB_FILE", tmp_path / "job.json")
     monkeypatch.setattr(agent, "pending", [])
     monkeypatch.setattr(agent, "current", None)
+    monkeypatch.setattr(agent, "held_id", None)
+    agent.pause_gate.set()
     # The queue is already marked running so a save does not start a download.
     monkeypatch.setattr(agent, "worker_started", True)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
@@ -95,7 +97,7 @@ def test_agent_save_queues_the_clip(agent_api):
 def test_agent_save_queues_a_second_clip(agent_api):
     agent, base = agent_api
     first = post(f"{base}/save", save_body())[1]
-    second = post(f"{base}/save", save_body(videoTitle="Later"))[1]
+    second = post(f"{base}/save", save_body(videoTitle="Later", parts=[{"name": "later", "start": "0:01", "end": "0:04"}]))[1]
     assert first["id"] != second["id"]
     assert second["queued"] == 2
     assert [item["title"] for item in agent.pending] == ["Me at the zoo", "Later"]
@@ -116,6 +118,80 @@ def test_agent_save_rejects_missing_link(agent_api):
     assert body["ok"] is False
     assert "link" in body["error"]
     assert agent.pending == []
+
+
+def test_agent_save_holds_a_taken_name(agent_api, tmp_path):
+    agent, base = agent_api
+    (tmp_path / "zoo.webm").write_bytes(b"clip")
+    status, body = post(f"{base}/save", save_body(folder=str(tmp_path)))
+    assert status == 200
+    assert body["ok"] is False
+    assert body["code"] == "name_taken"
+    assert body["id"]
+    assert body["waiting"] is True
+    assert "zoo.webm" in body["error"]
+    assert len(agent.pending) == 1
+    assert agent.pending[0]["waiting_name"] is True
+    assert agent.pause_gate.is_set() is False
+
+
+def test_agent_save_holds_a_name_already_in_the_queue(agent_api, tmp_path):
+    agent, base = agent_api
+    first = post(f"{base}/save", save_body(folder=str(tmp_path)))[1]
+    status, body = post(f"{base}/save", save_body(folder=str(tmp_path), videoTitle="Again"))
+    assert first["ok"] is True
+    assert status == 200
+    assert body["ok"] is False
+    assert body["code"] == "name_taken"
+    assert len(agent.pending) == 2
+    assert agent.pause_gate.is_set() is False
+
+
+def test_agent_save_resumes_after_a_new_name(agent_api, tmp_path):
+    agent, base = agent_api
+    (tmp_path / "zoo.mp4").write_bytes(b"clip")
+    blocked = post(f"{base}/save", save_body(folder=str(tmp_path)))[1]
+    status, body = post(f"{base}/save/name", {"id": blocked["id"], "name": "opening"})
+    assert blocked["code"] == "name_taken"
+    assert status == 200
+    assert body["ok"] is True
+    assert agent.pending[0]["name"] == "opening"
+    assert agent.pending[0]["waiting_name"] is False
+    assert agent.pause_gate.is_set() is True
+    assert agent.held_id is None
+
+
+def test_agent_save_keeps_waiting_when_the_new_name_is_taken(agent_api, tmp_path):
+    agent, base = agent_api
+    (tmp_path / "zoo.mp4").write_bytes(b"clip")
+    (tmp_path / "opening.mkv").write_bytes(b"clip")
+    blocked = post(f"{base}/save", save_body(folder=str(tmp_path)))[1]
+    status, body = post(f"{base}/save/name", {"id": blocked["id"], "name": "opening"})
+    assert status == 200
+    assert body["ok"] is False
+    assert body["code"] == "name_taken"
+    assert agent.pause_gate.is_set() is False
+    assert agent.pending[0]["name"] == "opening"
+
+
+def test_agent_save_cancel_drops_the_waiting_job(agent_api, tmp_path):
+    agent, base = agent_api
+    (tmp_path / "zoo.mp4").write_bytes(b"clip")
+    blocked = post(f"{base}/save", save_body(folder=str(tmp_path)))[1]
+    status, body = post(f"{base}/save/cancel", {"id": blocked["id"]})
+    assert status == 200
+    assert body["ok"] is True
+    assert agent.pending == []
+    assert agent.pause_gate.is_set() is True
+
+
+def test_agent_save_accepts_mp3(agent_api):
+    agent, base = agent_api
+    status, body = post(f"{base}/save", save_body(format="mp3", quality="best"))
+    assert status == 200
+    assert body["ok"] is True
+    assert body["id"]
+    assert agent.pending[0]["payload"][0]["format"] == "mp3"
 
 
 def test_agent_save_rejects_missing_marks(agent_api):

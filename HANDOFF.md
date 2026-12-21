@@ -8,6 +8,6 @@ The settings page can still call the native host (`com.clipper.host`) for its fo
 
 Finished clips are written under the repo's `clips` folder, then moved to the folder on the save. An empty folder means they stay in `clips`.
 
-Only mp4 is saved. Auto mode uses an HLS section download for a short clip of a long video, and a native DASH download plus an ffmpeg cut otherwise.
+Saves can be mp4 or mp3. Auto mode uses an HLS section download for a short clip of a long video, and a native DASH download plus an ffmpeg cut otherwise.
 
 After an extension change: reload the add-on in `about:debugging`, then refresh the YouTube tab. A change to `agent.py` or `server.py` needs the window restarted. `server.py` is started fresh for each save.

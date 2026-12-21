@@ -108,6 +108,16 @@ def test_mp4_keeps_source_height(tmp_path, source):
     assert "h264" in codecs
 
 
+def test_mp3_writes_audio_only(tmp_path, source):
+    saved = export(tmp_path, source, "mp3", "192")
+    info = probe(saved)
+    kinds = {stream.get("codec_type") for stream in info["streams"]}
+    codecs = {stream.get("codec_name") for stream in info["streams"]}
+    assert saved.suffix.lower() == ".mp3"
+    assert kinds == {"audio"}
+    assert "mp3" in codecs
+
+
 def test_duplicate_names_halt(tmp_path, source):
     first = export(tmp_path, source, "mp4", "480", name="same")
     job = {"id": "export-test", "log": [], "used_paths": {str(first).lower()}}

@@ -39,7 +39,7 @@ def test_clean_entry_blank_times_are_whole_video(tmp_path):
 
 
 def test_clean_entry_rejects_unknown_format(tmp_path):
-    with pytest.raises(ValueError, match="must be mp4"):
+    with pytest.raises(ValueError, match="must be mp4 or mp3"):
         server.clean_entry(
             {
                 "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
@@ -51,9 +51,26 @@ def test_clean_entry_rejects_unknown_format(tmp_path):
         )
 
 
+def test_clean_entry_accepts_mp3(tmp_path):
+    clips = server.clean_entry(
+        {
+            "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "format": "mp3",
+            "quality": "best",
+            "folder": str(tmp_path),
+            "name": "zoo",
+            "start": "0:01",
+            "end": "0:04",
+        },
+        0,
+    )
+    assert clips[0]["format"] == "mp3"
+    assert clips[0]["quality"] == "best"
+
+
 def test_clean_entry_rejects_converted_formats(tmp_path):
-    for kind in ("mov", "mp3", "wav"):
-        with pytest.raises(ValueError, match="must be mp4"):
+    for kind in ("mov", "wav"):
+        with pytest.raises(ValueError, match="must be mp4 or mp3"):
             server.clean_entry(
                 {
                     "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",

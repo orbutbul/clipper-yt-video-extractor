@@ -201,7 +201,7 @@ def exists_payload(message: dict) -> dict:
     name = str(message.get("name") or "").strip()
     kind = str(message.get("format") or "mp4").lower()
     if kind not in server.KNOWN_FORMATS:
-        raise ValueError("Format must be mp4.")
+        raise ValueError("Format must be mp4 or mp3.")
     if not name:
         return {"ok": True, "exists": False, "path": ""}
     path = server.destination_for(folder, name, kind)

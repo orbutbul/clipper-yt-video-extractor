@@ -1,6 +1,6 @@
 # Clipper
 
-Mark a start and end while a YouTube video is playing, then save that span as an mp4 on this computer. Nothing is sent to a clip service. Firefox only delivers the save. A program already running on the machine downloads it and shows what is happening.
+Mark a start and end while a YouTube video is playing, then save that span as an mp4 or mp3 on this computer. Nothing is sent to a clip service. Firefox only delivers the save. A program already running on the machine downloads it and shows what is happening.
 
 ## What you get
 

@@ -136,9 +136,9 @@ saveButton.addEventListener("click", async () => {
     const choice = parseClipChoice(formatEl.value);
     const format = choice.format;
     const folder = clipSaveFolder(folderEl.value);
-    const name = nameEl.value.trim() || String(current.title || "").trim() || "Clip";
+    let name = nameEl.value.trim() || String(current.title || "").trim() || "Clip";
     const padded = applyPadding(current.inTime, current.outTime, stored.padBefore, stored.padAfter);
-    const result = await ext.runtime.sendMessage({
+    let result = await ext.runtime.sendMessage({
       type: "save",
       clip: {
         url: current.url,
@@ -154,6 +154,24 @@ saveButton.addEventListener("click", async () => {
         download_mode: stored.downloadMode || "auto",
       },
     });
+    while (result?.code === "name_taken" && result?.id) {
+      const next = window.prompt(result.error || "That name is already used. Choose a different name.", name);
+      if (next == null) {
+        await ext.runtime.sendMessage({ type: "save-cancel", id: result.id });
+        rememberStatus("The clip wasn't saved.", "");
+        return;
+      }
+      name = next.trim();
+      if (!name) {
+        rememberStatus("Enter a name for the clip.", "error");
+        continue;
+      }
+      nameEl.value = name;
+      ext.storage.local.set({ clipName: name });
+      rememberStatus("Sending…", "");
+      result = await ext.runtime.sendMessage({ type: "save-name", id: result.id, name });
+      if (result?.code === "name_taken") result = { ...result, id: result.id };
+    }
     if (result?.error) rememberStatus(result.error, "error");
     else rememberStatus(result?.message || "Sent to Clipper", "ok");
   } catch (error) {

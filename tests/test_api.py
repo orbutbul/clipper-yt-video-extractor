@@ -9,7 +9,7 @@ def test_tool_status_names_the_download_tools():
     assert "ffmpeg" in body
     assert "ffprobe" in body
     assert str(server.PRESETS["mp4"]).replace("\\", "/").endswith("/clips")
-    assert list(server.PRESETS) == ["mp4"]
+    assert list(server.PRESETS) == ["mp4", "mp3"]
 
 
 def test_terminate_server_stops_download_first(monkeypatch):

@@ -16,7 +16,13 @@ async function agentRequest(path, payload, timeoutMs = 8000) {
       signal: controller.signal,
     });
     const data = await response.json();
-    if (!response.ok || data?.ok === false) throw new Error(data?.error || "The clip didn't start.");
+    if (!response.ok || data?.ok === false) {
+      const error = new Error(data?.error || "The clip didn't start.");
+      error.code = data?.code || "";
+      error.takenName = data?.name || "";
+      error.jobId = data?.id || "";
+      throw error;
+    }
     return data;
   } catch (error) {
     if (error?.name === "AbortError") {
@@ -252,7 +258,7 @@ async function saveClip(clip) {
       quality: clip.quality,
       folder: clip.folder,
       videoTitle: clip.videoTitle || "",
-      name_conflict: "number",
+      name_conflict: "stop",
       pad_before: clip.pad_before || 0,
       pad_after: clip.pad_after || 0,
       download_mode: clip.download_mode || "auto",
@@ -267,6 +273,17 @@ async function saveClip(clip) {
     quality: clip.quality,
   });
   return { ok: true, id: payload.id, queued: payload.queued || 1, message: "Sent to Clipper" };
+}
+
+async function renameSave(id, name) {
+  const payload = await agentRequest("/save/name", { id, name });
+  if (!payload?.ok) throw new Error(payload?.error || "Clipper did not take that name.");
+  return { ok: true, id: payload.id, name: payload.name, message: "Sent to Clipper" };
+}
+
+async function cancelSave(id) {
+  await agentRequest("/save/cancel", { id });
+  return { ok: true };
 }
 
 ext.runtime.onMessage.addListener((message, sender) => {
@@ -286,6 +303,22 @@ ext.runtime.onMessage.addListener((message, sender) => {
   }
   if (message?.type === "save") {
     return saveClip(message.clip).catch((error) => ({
+      error: error?.message || "Clipper did not answer. Start it, then save again.",
+      code: error?.code || "",
+      name: error?.takenName || "",
+      id: error?.jobId || "",
+    }));
+  }
+  if (message?.type === "save-name") {
+    return renameSave(message.id, message.name).catch((error) => ({
+      error: error?.message || "Clipper did not take that name.",
+      code: error?.code || "",
+      name: error?.takenName || "",
+      id: error?.jobId || message.id || "",
+    }));
+  }
+  if (message?.type === "save-cancel") {
+    return cancelSave(message.id).catch((error) => ({
       error: error?.message || "Clipper did not answer. Start it, then save again.",
     }));
   }

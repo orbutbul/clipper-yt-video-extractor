@@ -20,21 +20,25 @@ DOWNLOADS = Path.home() / "Downloads"
 CLIP_DIR = ROOT / "clips"
 PRESETS = {
     "mp4": CLIP_DIR,
+    "mp3": CLIP_DIR,
 }
-KNOWN_FORMATS = frozenset({"mp4"})
+KNOWN_FORMATS = frozenset({"mp4", "mp3"})
 VIDEO_FORMATS = {
     "best": "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b",
     "1080": "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba[ext=m4a]/b",
     "720": "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba[ext=m4a]/b",
     "480": "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480]+ba[ext=m4a]/b",
 }
+AUDIO_BITRATES = {"best": "320k", "320": "320k", "192": "192k", "128": "128k"}
 
 
 def default_quality(kind: str) -> str:
-    return "1080"
+    return "best" if kind == "mp3" else "1080"
 
 
 def quality_allowed(kind: str, quality: str) -> bool:
+    if kind == "mp3":
+        return quality in AUDIO_BITRATES
     return kind == "mp4" and quality in VIDEO_FORMATS
 
 
@@ -146,8 +150,11 @@ def choose_download_method(
     return "native"
 
 
-def download_arg_sets(quality: str, method: str, clips: list[dict] | None) -> list[list[str]]:
-    fmt = ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
+def download_arg_sets(quality: str, method: str, clips: list[dict] | None, kind: str = "mp4") -> list[list[str]]:
+    if kind == "mp3":
+        fmt = ["-f", "ba[ext=m4a]/ba"]
+    else:
+        fmt = ["-f", VIDEO_FORMATS[quality], "--merge-output-format", "mp4"]
     hls = ["-S", "proto:m3u8", *download_range(clips or [])]
     if method == "hls":
         return [fmt + hls, fmt + hls + PLAYER_FALLBACK, fmt, fmt + PLAYER_FALLBACK]
@@ -367,7 +374,7 @@ def clean_entry(raw: dict, index: int) -> list[dict]:
         raise ValueError(f"{label} needs a full link, starting with https://")
     kind = str(raw.get("format") or "mp4").lower()
     if kind not in KNOWN_FORMATS:
-        raise ValueError(f"{label} must be mp4 (yt-dlp's merged video file).")
+        raise ValueError(f"{label} must be mp4 or mp3.")
     quality = str(raw.get("quality") or default_quality(kind))
     if not quality_allowed(kind, quality):
         raise ValueError(f"{label} has a quality this page doesn't know.")
@@ -772,7 +779,7 @@ def download_source(url: str, kind: str, quality: str, work: Path, job: dict, cl
     method = choose_download_method(mode, window, duration)
     if method == "hls":
         remember(job, "Downloading the marked span (HLS)…")
-    attempts = download_arg_sets(quality, method, group)
+    attempts = download_arg_sets(quality, method, group, kind)
     last_detail = ""
     with download_gate:
         kill_stray_downloads()
@@ -808,7 +815,10 @@ def download_source(url: str, kind: str, quality: str, work: Path, job: dict, cl
             )
         raise RuntimeError(last_detail or "yt-dlp stopped before the download finished.")
     files = [path for path in work.iterdir() if path.is_file() and not path.name.endswith(".part")]
-    chosen = [path for path in files if path.suffix.lower() == ".mp4"]
+    if kind == "mp3":
+        chosen = [path for path in files if path.suffix.lower() in {".m4a", ".webm", ".opus", ".mp3"}]
+    else:
+        chosen = [path for path in files if path.suffix.lower() == ".mp4"]
     pool = chosen or files
     if not pool:
         raise RuntimeError("yt-dlp finished without creating a file.")
@@ -864,22 +874,25 @@ def export_clip(source: Path, clip: dict, job: dict) -> Path:
     if end is not None:
         span = end - (start or 0)
         args += ["-t", f"{span:.3f}"]
-    args += [
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "18",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-movflags",
-        "+faststart",
-    ]
+    if ext == "mp3":
+        args += ["-vn", "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATES[clip["quality"]]]
+    else:
+        args += [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+        ]
     args.append(str(written))
     code = run_command(args, job)
     job["cut_duration"] = None
@@ -1076,8 +1089,18 @@ def begin_job(job: dict) -> None:
 
 def run_job_file(path: Path) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
-    clips = clips_from_payload(list(data.get("clips") or []))
-    job = make_job(clips, str(data.get("id") or ""))
+    job_id = str(data.get("id") or "")
+    try:
+        clips = clips_from_payload(list(data.get("clips") or []))
+    except Exception as error:
+        job = make_job([], job_id)
+        job["status"] = "error"
+        job["error"] = str(error)
+        job["progress_text"] = str(error)
+        job["clips"] = [{"name": "", "state": "error", "message": str(error), "path": ""}]
+        persist_job(job)
+        return
+    job = make_job(clips, job_id)
     if console_output:
         print("Clipper is downloading this clip.", flush=True)
     begin_job(job)

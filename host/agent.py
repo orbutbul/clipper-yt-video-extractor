@@ -18,6 +18,9 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parent.parent
 HOST_DIR = Path(__file__).resolve().parent
 ADDRESS = ("127.0.0.1", 8734)
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import server
 UI_DIST = ROOT / "ui" / "dist"
 UI_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -47,6 +50,10 @@ worker_started = False
 history: list[dict] | None = None
 last_card: dict = {}
 HISTORY_FILE = HOST_DIR / "history.json"
+pause_gate = threading.Event()
+pause_gate.set()
+held_id: str | None = None
+active_download: subprocess.Popen | None = None
 
 
 def clip_facts(payload: list) -> dict:
@@ -66,6 +73,159 @@ def clip_facts(payload: list) -> dict:
 
 def clip_label(payload: list) -> str:
     return clip_facts(payload)["name"]
+
+
+def save_folder(raw: str) -> Path:
+    text = str(raw or "").strip().strip('"')
+    if not text:
+        return server.CLIP_DIR
+    path = Path(text)
+    if not path.is_absolute():
+        path = server.DOWNLOADS / path
+    return path
+
+
+def name_stem(name: str) -> str:
+    return Path(server.safe_name(name or "clip", "mp4")).stem.casefold()
+
+
+def folder_key(raw: str) -> str:
+    try:
+        return str(save_folder(raw).resolve()).casefold()
+    except OSError:
+        return str(save_folder(raw)).casefold()
+
+
+def taken_file(folder: Path, stem: str) -> Path | None:
+    if not folder.is_dir():
+        return None
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return None
+    for path in entries:
+        if path.is_file() and path.stem.casefold() == stem:
+            return path
+    return None
+
+
+def queued_name(folder: str, stem: str, skip_id: str = "") -> bool:
+    items = list(pending)
+    if current is not None:
+        items.append(current)
+    for item in items:
+        if skip_id and item.get("id") == skip_id:
+            continue
+        if folder_key(str(item.get("folder") or "")) == folder_key(folder) and name_stem(str(item.get("name") or "")) == stem:
+            return True
+    return False
+
+
+def name_conflict(folder: str, name: str, skip_id: str = "") -> dict | None:
+    stem = name_stem(name)
+    existing = taken_file(save_folder(folder), stem)
+    if existing is not None:
+        return {
+            "ok": False,
+            "code": "name_taken",
+            "name": name,
+            "path": str(existing),
+            "error": f"{existing.name} is already in that folder. Choose a different name.",
+        }
+    if queued_name(folder, stem, skip_id):
+        return {
+            "ok": False,
+            "code": "name_taken",
+            "name": name,
+            "path": "",
+            "error": f"A clip named {name} is already waiting to be saved. Choose a different name.",
+        }
+    return None
+
+
+def held_item() -> dict | None:
+    if not held_id:
+        return None
+    if current is not None and current.get("id") == held_id:
+        return current
+    for item in pending:
+        if item.get("id") == held_id:
+            return item
+    return None
+
+
+def halt_for_name(item: dict, conflict: dict) -> dict:
+    global held_id
+    held_id = str(item.get("id") or "")
+    item["waiting_name"] = True
+    pause_gate.clear()
+    proc = active_download
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+    native.write_job(
+        {
+            "id": held_id,
+            "status": "running",
+            "error": "",
+            "clips": [{"name": item.get("name") or "Clip", "state": "queued", "message": "Waiting for a new name", "path": ""}],
+            "log": [],
+            "progress": 0,
+            "progress_text": "Waiting for a new name",
+        }
+    )
+    reply = dict(conflict)
+    reply["id"] = held_id
+    reply["waiting"] = True
+    return reply
+
+
+def resume_queue() -> None:
+    global held_id
+    held_id = None
+    pause_gate.set()
+
+
+def apply_save_name(job_id: str, name: str) -> dict:
+    value = str(name or "").strip()
+    if not job_id or not value:
+        return {"ok": False, "error": "Enter a name for the clip."}
+    with queue_lock:
+        item = held_item()
+        if item is None or item.get("id") != job_id:
+            return {"ok": False, "error": "That save is no longer waiting for a name."}
+        conflict = name_conflict(str(item.get("folder") or ""), value, job_id)
+        if conflict:
+            set_part_name(item, value)
+            return halt_for_name(item, conflict)
+        set_part_name(item, value)
+        item["waiting_name"] = False
+        resume_queue()
+    return {"ok": True, "id": job_id, "name": value}
+
+
+def cancel_save_name(job_id: str) -> dict:
+    global current
+    with queue_lock:
+        item = held_item()
+        if item is None or item.get("id") != job_id:
+            resume_queue()
+            return {"ok": True, "id": job_id}
+        pending[:] = [row for row in pending if row.get("id") != job_id]
+        if current is not None and current.get("id") == job_id:
+            current = None
+        resume_queue()
+    native.write_job(
+        {
+            "id": job_id,
+            "status": "error",
+            "error": "The clip wasn't saved.",
+            "clips": [{"name": item.get("name") or "Clip", "state": "error", "message": "The clip wasn't saved.", "path": ""}],
+            "log": [],
+            "progress": 0,
+            "progress_text": "The clip wasn't saved.",
+        }
+    )
+    return {"ok": True, "id": job_id}
 
 
 def marks_text(start: str, end: str) -> str:
@@ -258,16 +418,44 @@ def launch_console(request_path: Path) -> subprocess.Popen | None:
         flags |= subprocess.CREATE_NEW_CONSOLE
     else:
         flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    return subprocess.Popen(
+    proc = subprocess.Popen(
         command,
         cwd=str(ROOT),
         creationflags=flags,
         close_fds=True,
         stdin=subprocess.DEVNULL,
     )
+    global active_download
+    active_download = proc
+    return proc
 
 
-def run_one(item: dict) -> None:
+def stop_download_process() -> None:
+    proc = active_download
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def mark_job_failed(item: dict, message: str) -> None:
+    native.write_job(
+        {
+            "id": item["id"],
+            "status": "error",
+            "error": message,
+            "clips": [{"name": item.get("name") or "Clip", "state": "error", "message": message, "path": ""}],
+            "log": [],
+            "progress": 0,
+            "progress_text": message,
+        }
+    )
+
+
+def run_one(item: dict) -> str:
+    global active_download
     item["started"] = True
     native.stop_download()
     request_path = HOST_DIR / f"job-{item['id']}.json"
@@ -285,15 +473,26 @@ def run_one(item: dict) -> None:
     )
     proc = launch_console(request_path)
     if proc is None:
-        return
+        mark_job_failed(item, "The download didn't start.")
+        return "done"
     while True:
+        if not pause_gate.is_set():
+            stop_download_process()
+            active_download = None
+            return "paused"
         job = native.read_job() or {}
         if job.get("id") == item["id"] and job.get("status") not in {"", "running"}:
             break
         if proc.poll() is not None:
             break
         time.sleep(0.4)
+    active_download = None
+    if not pause_gate.is_set():
+        return "paused"
     job = native.read_job() or {}
+    if job.get("id") != item["id"] or job.get("status") in {"", "running"}:
+        mark_job_failed(item, "The download stopped before it finished.")
+        job = native.read_job() or {}
     if job.get("id") == item["id"]:
         remember_download(item, job)
         clip = (job.get("clips") or [{}])[0]
@@ -315,19 +514,40 @@ def run_one(item: dict) -> None:
             "done": saved_ok,
             "failed": not saved_ok,
         })
+    return "done"
 
 
 def worker() -> None:
     global current, worker_started
     while True:
+        pause_gate.wait()
         with queue_lock:
+            if held_id:
+                pause_gate.clear()
+                continue
             if not pending:
                 current = None
                 worker_started = False
                 return
             item = pending.pop(0)
             current = item
-        run_one(item)
+            conflict = None if item.get("waiting_name") else name_conflict(str(item.get("folder") or ""), str(item.get("name") or ""), str(item.get("id") or ""))
+            if conflict:
+                pending.insert(0, item)
+                current = None
+                halt_for_name(item, conflict)
+                continue
+        outcome = run_one(item)
+        if outcome == "paused":
+            with queue_lock:
+                if current is item:
+                    current = None
+                if item not in pending:
+                    pending.insert(0, item)
+            continue
+        with queue_lock:
+            if current is item:
+                current = None
 
 
 def accept_save(message: dict) -> dict:
@@ -348,18 +568,29 @@ def accept_save(message: dict) -> dict:
         part = {}
     if not str(part.get("start") or first.get("start") or "").strip() or not str(part.get("end") or first.get("end") or "").strip():
         return {"ok": False, "error": "That save is missing the in or out mark."}
+    kind = str(first.get("format") or "mp4").lower()
+    if kind not in {"mp4", "mp3"}:
+        return {"ok": False, "error": "Clipper saves mp4 and mp3."}
     job_id = uuid.uuid4().hex[:12]
     facts = clip_facts(payload)
     item = {"id": job_id, "label": facts["name"], "payload": payload, "started": False, **facts}
     with queue_lock:
+        conflict = name_conflict(facts["folder"], facts["name"])
         pending.append(item)
         place = len(pending) + (1 if current else 0)
         start = not worker_started
         if start:
             worker_started = True
-    if start:
+        if conflict:
+            reply = halt_for_name(item, conflict)
+            reply["queued"] = place
+            start_worker = start
+        else:
+            reply = {"ok": True, "id": job_id, "queued": place}
+            start_worker = start
+    if start_worker:
         threading.Thread(target=worker, daemon=True).start()
-    return {"ok": True, "id": job_id, "queued": place}
+    return reply
 
 
 def open_place(path: str) -> None:
@@ -457,6 +688,14 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as error:
                 self.send_json(500, {"ok": False, "error": str(error)})
             return
+        if route == "/save/name":
+            message = self.read_json() or {}
+            self.send_json(200, apply_save_name(str(message.get("id") or ""), str(message.get("name") or "")))
+            return
+        if route == "/save/cancel":
+            message = self.read_json() or {}
+            self.send_json(200, cancel_save_name(str(message.get("id") or "")))
+            return
         if route == "/window/rename":
             message = self.read_json() or {}
             ok = rename_item(str(message.get("id") or ""), str(message.get("name") or ""))
@@ -495,6 +734,16 @@ def describe(job: dict | None) -> tuple[str, str]:
 def shown_clip(job: dict) -> dict | None:
     with queue_lock:
         active = dict(current) if current else None
+        waiting = None
+        if held_id and active is None:
+            for item in pending:
+                if item.get("id") == held_id:
+                    waiting = dict(item)
+                    break
+    if waiting:
+        waiting["path"] = waiting.get("folder") or ""
+        waiting["busy"] = True
+        return waiting
     if active:
         path = ""
         if job.get("ok") and job.get("id") == active.get("id"):
@@ -532,7 +781,9 @@ def window_state() -> dict:
     clip = shown_clip(job if job.get("ok") else {})
     state_title, _body = describe(job if job.get("ok") else None)
     if clip:
-        if clip.get("busy") and not (
+        if clip.get("waiting_name"):
+            state_title = "Waiting for a new name"
+        elif clip.get("busy") and not (
             job.get("ok")
             and job.get("id") == clip.get("id")
             and (job.get("status") == "done" or str((job.get("clips") or [{}])[0].get("state") or "") == "done")
