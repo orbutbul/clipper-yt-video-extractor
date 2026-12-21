@@ -2,7 +2,16 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 45;
+  z-index: 70;
+}
+
+#movie_player.clipper-has-marks.ytp-autohide .ytp-chrome-bottom {
+  opacity: 1 !important;
+}
+
+#movie_player.clipper-has-marks.ytp-autohide .ytp-gradient-bottom,
+#movie_player.clipper-has-marks.ytp-autohide .ytp-chrome-controls {
+  opacity: 0 !important;
 }
 
 .clipper-range {
@@ -18,6 +27,7 @@
   bottom: -4px;
   width: 2px;
   margin-left: -1px;
+  z-index: 71;
   background: #e7eef6;
   box-shadow: 0 0 0 1px rgba(12, 17, 23, 0.55);
 }

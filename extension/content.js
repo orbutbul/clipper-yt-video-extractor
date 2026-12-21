@@ -53,16 +53,6 @@ function parseClock(value) {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
-function formatTime(seconds) {
-  const rounded = Math.round(Math.max(0, seconds) * 10) / 10;
-  const hours = Math.floor(rounded / 3600);
-  const minutes = Math.floor((rounded % 3600) / 60);
-  const secs = Math.round((rounded - hours * 3600 - minutes * 60) * 10) / 10;
-  const secText = Number.isInteger(secs) ? String(secs).padStart(2, "0") : secs.toFixed(1).padStart(4, "0");
-  if (hours) return `${hours}:${String(minutes).padStart(2, "0")}:${secText}`;
-  return `${minutes}:${secText}`;
-}
-
 function timelineTime(clientX, target) {
   const element = target instanceof Element ? target : target?.parentElement;
   if (!element?.closest(".ytp-progress-bar-container, .ytp-progress-bar, .ytp-tooltip")) return null;
@@ -121,12 +111,20 @@ function showToast(text) {
   }, 1600);
 }
 
+function progressBar() {
+  const player = document.querySelector("#movie_player");
+  return player?.querySelector(".ytp-progress-bar") || document.querySelector(".ytp-progress-bar");
+}
+
 function paint() {
-  const bar = document.querySelector(".ytp-progress-bar");
+  const player = document.querySelector("#movie_player");
+  const bar = progressBar();
   const video = getVideo();
-  if (!bar || !video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+  const marked = inTime != null || outTime != null;
+  if (player) player.classList.toggle("clipper-has-marks", marked);
+  if (!player || !bar || !video || !Number.isFinite(video.duration) || video.duration <= 0) return;
   if (getComputedStyle(bar).position === "static") bar.style.position = "relative";
-  let layer = bar.querySelector(".clipper-layer");
+  let layer = bar.querySelector(":scope > .clipper-layer");
   if (!layer) {
     layer = document.createElement("div");
     layer.className = "clipper-layer";
@@ -134,7 +132,7 @@ function paint() {
   }
   const percent = (time) => `${(time / video.duration) * 100}%`;
   const range = inTime != null && outTime != null && outTime > inTime;
-  layer.innerHTML = "";
+  layer.replaceChildren();
   if (range) {
     const band = document.createElement("div");
     band.className = "clipper-range";
@@ -167,7 +165,6 @@ function mark(kind) {
   if (!Number.isFinite(time)) return;
   if (kind === "in") inTime = time;
   else outTime = time;
-  showToast(`${kind === "in" ? "In" : "Out"} ${formatTime(time)}`);
   publish();
 }
 
@@ -187,12 +184,14 @@ function syncVideo(force) {
   pointer = { over: false, time: null };
   const old = document.querySelector(".clipper-layer");
   if (old) old.remove();
+  document.querySelector("#movie_player")?.classList.remove("clipper-has-marks");
   publish();
 }
 
 document.addEventListener("mousemove", (event) => {
   const time = timelineTime(event.clientX, event.target);
   pointer = { over: time != null, time };
+  if (inTime != null || outTime != null) paint();
 }, true);
 
 document.addEventListener("keydown", (event) => {
@@ -223,6 +222,16 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     sendResponse(state());
   }
 });
+
+const barWatch = new MutationObserver((records) => {
+  if (inTime == null && outTime == null) return;
+  const ours = records.every((record) => {
+    const node = record.target instanceof Element ? record.target : record.target.parentElement;
+    return !!node?.closest(".clipper-layer");
+  });
+  if (!ours) paint();
+});
+barWatch.observe(document.documentElement, { childList: true, subtree: true });
 
 syncVideo(true);
 setInterval(() => {
