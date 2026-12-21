@@ -208,11 +208,14 @@ export default function App() {
     <div className="flex h-full bg-rail text-ink">
       <main className="flex min-w-0 flex-1 flex-col bg-panel">
         <header className="flex items-center justify-between border-b border-line px-6 py-4">
-          <div>
-            <p className="text-[11px] font-medium tracking-[0.16em] text-faint uppercase">Clipper</p>
-            <h1 className="mt-1 text-[22px] font-semibold tracking-tight">
-              {clip?.title || "Waiting for a save"}
-            </h1>
+          <div className="flex items-center gap-3">
+            <img src="./clipper-icon.png" alt="" className="h-9 w-9" />
+            <div>
+              <p className="text-[11px] font-medium tracking-[0.16em] text-faint uppercase">Clipper</p>
+              <h1 className="mt-1 text-[22px] font-semibold tracking-tight">
+                {clip?.title || "Waiting for a save"}
+              </h1>
+            </div>
           </div>
           <div className="flex items-center gap-3">
             <div className={`flex items-center gap-2 text-[13px] ${statusTone(state.status)}`}>

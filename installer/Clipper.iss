@@ -18,7 +18,8 @@ WizardStyle=modern
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
-UninstallDisplayIcon={app}\extension\icons\48.png
+SetupIconFile=..\clipper.ico
+UninstallDisplayIcon={app}\clipper.ico
 
 [Files]
 Source: "..\server.py"; DestDir: "{app}"
@@ -27,6 +28,7 @@ Source: "..\pyproject.toml"; DestDir: "{app}"
 Source: "..\LICENSE"; DestDir: "{app}"
 Source: "..\README.md"; DestDir: "{app}"
 Source: "..\Open Clipper.bat"; DestDir: "{app}"
+Source: "..\clipper.ico"; DestDir: "{app}"
 Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: recursesubdirs ignoreversion
 Source: "..\host\*.py"; DestDir: "{app}\host"; Flags: ignoreversion
 Source: "..\host\*.cs"; DestDir: "{app}\host"; Flags: ignoreversion
@@ -43,8 +45,8 @@ Source: "..\tools\ffprobe.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\tools\qjs.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "{app}"
-Name: "{autodesktop}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "{app}"
+Name: "{group}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "{app}"; IconFilename: "{app}\clipper.ico"
+Name: "{autodesktop}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "{app}"; IconFilename: "{app}\clipper.ico"
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -Firefox"; StatusMsg: "Telling Firefox to load Clipper at startup..."; Flags: waituntilterminated

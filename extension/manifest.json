@@ -35,7 +35,24 @@
       "32": "icons/32.png",
       "48": "icons/48.png",
       "128": "icons/128.png"
-    }
+    },
+    "theme_icons": [
+      {
+        "light": "icons/16-light.png",
+        "dark": "icons/16.png",
+        "size": 16
+      },
+      {
+        "light": "icons/32-light.png",
+        "dark": "icons/32.png",
+        "size": 32
+      },
+      {
+        "light": "icons/48-light.png",
+        "dark": "icons/48.png",
+        "size": 48
+      }
+    ]
   },
   "icons": {
     "16": "icons/16.png",

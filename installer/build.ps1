@@ -129,6 +129,16 @@ function Build-Ui {
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $iscc = Ensure-InnoSetup
+if (-not (Get-Command py -ErrorAction SilentlyContinue)) {
+    throw "Python 3 was not found. The installer build uses it to refresh the Clipper icons."
+}
+& py -3 -c "import PIL" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    & py -3 -m pip install pillow
+    if ($LASTEXITCODE -ne 0) { throw "Pillow is needed to build the Clipper icons." }
+}
+& py -3 (Join-Path $root "scripts\make-icons.py")
+if ($LASTEXITCODE -ne 0) { throw "The icon build failed." }
 Ensure-Tools
 Build-Ui
 New-Item -ItemType Directory -Path $distDir -Force | Out-Null

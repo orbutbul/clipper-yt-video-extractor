@@ -27,6 +27,8 @@ UI_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
     ".json": "application/json",
     ".woff2": "font/woff2",
     ".map": "application/json",
@@ -942,7 +944,8 @@ def run_webview(server: ThreadingHTTPServer) -> bool:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     ui_window.events.closed += close
-    webview.start(gui="edgechromium")
+    icon = ROOT / "clipper.ico"
+    webview.start(gui="edgechromium", icon=str(icon) if icon.is_file() else None)
     ui_window = None
     return True
 
@@ -968,6 +971,12 @@ def run_tk_window(server: ThreadingHTTPServer) -> None:
 
     root = tk.Tk()
     root.title("Clipper")
+    icon = ROOT / "clipper.ico"
+    if icon.is_file():
+        try:
+            root.iconbitmap(str(icon))
+        except tk.TclError:
+            pass
     root.geometry("1040x700")
     root.minsize(900, 600)
     root.configure(bg=bg)
