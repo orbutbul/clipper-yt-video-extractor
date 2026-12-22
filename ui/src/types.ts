@@ -20,6 +20,13 @@ export type YtDlpState = {
   message: string;
 };
 
+export type ToolState = {
+  yt_dlp: boolean;
+  ffmpeg: boolean;
+  ffprobe: boolean;
+  js_runtime: boolean;
+};
+
 export type WindowState = {
   ok: boolean;
   status: string;
@@ -30,4 +37,6 @@ export type WindowState = {
   activity: string;
   log: string[];
   ytdlp?: YtDlpState;
+  tools?: ToolState;
+  tools_error?: string;
 };

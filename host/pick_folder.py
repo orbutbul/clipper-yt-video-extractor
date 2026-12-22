@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -10,28 +12,9 @@ def pick(initial: str) -> str:
     start = Path(initial) if initial else Path.home() / "Downloads"
     if start.is_file() or not start.exists():
         start = start.parent if start.parent.exists() else Path.home() / "Downloads"
+    if os.name != "nt":
+        return ""
     try:
-        import tkinter as tk
-        from tkinter import filedialog
-
-        root = tk.Tk()
-        root.withdraw()
-        root.wm_attributes("-topmost", True)
-        root.lift()
-        root.focus_force()
-        chosen = filedialog.askdirectory(
-            parent=root,
-            initialdir=str(start),
-            title="Choose a folder",
-            mustexist=False,
-        )
-        root.destroy()
-        return chosen or ""
-    except Exception:
-        pass
-    try:
-        import subprocess
-
         start_literal = str(start).replace("'", "''")
         script = (
             "Add-Type -AssemblyName System.Windows.Forms; "

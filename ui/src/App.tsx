@@ -233,6 +233,9 @@ export default function App() {
             </div>
           </div>
         </header>
+        {state.tools_error ? (
+          <p className="border-b border-line bg-raised px-6 py-2 text-[12px] text-danger">{state.tools_error}</p>
+        ) : null}
         <div className="flex items-center justify-between gap-3 border-b border-line px-6 py-2">
           <p className={`text-[12px] ${ytdlp?.available ? "text-accent" : "text-muted"}`}>
             {ytdlp?.message || ytdlpNote}

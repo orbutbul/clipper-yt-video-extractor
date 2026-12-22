@@ -65,6 +65,7 @@ def agent_api(monkeypatch, tmp_path):
     agent.pause_gate.set()
     # The queue is already marked running so a save does not start a download.
     monkeypatch.setattr(agent, "worker_started", True)
+    monkeypatch.setattr(agent.server, "missing_tools_message", lambda: "")
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -117,6 +118,20 @@ def test_agent_save_queues_a_second_clip(agent_api):
     assert first["id"] != second["id"]
     assert second["queued"] == 2
     assert [item["title"] for item in agent.pending] == ["Me at the zoo", "Later"]
+
+
+def test_agent_save_rejects_missing_tools(agent_api, monkeypatch):
+    agent, base = agent_api
+    monkeypatch.setattr(
+        agent.server,
+        "missing_tools_message",
+        lambda: "Clipper is missing ffmpeg, ffprobe, and QuickJS. Reinstall Clipper, or put those tools in the tools folder.",
+    )
+    status, body = post(f"{base}/save", save_body())
+    assert status == 200
+    assert body["ok"] is False
+    assert "QuickJS" in body["error"]
+    assert agent.pending == []
 
 
 def test_agent_save_rejects_empty_body(agent_api):
@@ -269,6 +284,8 @@ def test_window_state_shows_history(agent_api):
     assert body["status"] == "Saved"
     assert body["clip"]["name"] == "zoo"
     assert body["history"][0]["title"] == "Me at the zoo"
+    assert "tools" in body
+    assert "tools_error" in body
 
 
 def test_window_rename_updates_a_queued_clip(agent_api):
@@ -281,23 +298,15 @@ def test_window_rename_updates_a_queued_clip(agent_api):
     assert agent.pending[0]["payload"][0]["parts"][0]["name"] == "opening"
 
 
-def test_cancelled_folder_pick_does_not_open_a_second_dialog(monkeypatch):
+def test_cancelled_folder_pick_returns_nothing(monkeypatch):
     agent = load_agent("clipper_agent_pick")
 
     class FakeWindow:
         def create_file_dialog(self, *_args, **_kwargs):
             return None
 
-    opened = {"tk": False}
-
-    def fake_tk(_initial: str) -> str:
-        opened["tk"] = True
-        return "C:/should-not-open"
-
     monkeypatch.setattr(agent, "ui_window", FakeWindow())
-    monkeypatch.setattr(agent, "tk_pick_folder", fake_tk)
     assert agent.pick_folder_for("saved1", "") == ""
-    assert opened["tk"] is False
 
 
 def test_save_requires_the_local_token(agent_api):

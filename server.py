@@ -128,7 +128,14 @@ def js_runtime_args() -> list[str]:
     qjs = tool_file("qjs")
     if qjs is not None:
         return ["--js-runtimes", f"quickjs:{qjs}"]
+    node = tool_file("node")
+    if node is not None:
+        return ["--js-runtimes", f"node:{node}"]
     return ["--js-runtimes", "node"]
+
+
+def js_runtime_ready() -> bool:
+    return tool_file("qjs") is not None or tool_file("node") is not None
 
 
 def yt_dlp_flags() -> list[str]:
@@ -456,12 +463,39 @@ current_job_id: str | None = None
 active_process: subprocess.Popen | None = None
 
 
+TOOL_LABELS = (
+    ("yt_dlp", "yt-dlp"),
+    ("ffmpeg", "ffmpeg"),
+    ("ffprobe", "ffprobe"),
+    ("js_runtime", "QuickJS"),
+)
+
+
 def tool_status() -> dict:
     return {
         "yt_dlp": yt_dlp_available(),
         "ffmpeg": tool_file("ffmpeg") is not None,
         "ffprobe": tool_file("ffprobe") is not None,
+        "js_runtime": js_runtime_ready(),
     }
+
+
+def missing_tool_names() -> list[str]:
+    status = tool_status()
+    return [label for key, label in TOOL_LABELS if not status.get(key)]
+
+
+def missing_tools_message() -> str:
+    missing = missing_tool_names()
+    if not missing:
+        return ""
+    if len(missing) == 1:
+        names = missing[0]
+    elif len(missing) == 2:
+        names = f"{missing[0]} and {missing[1]}"
+    else:
+        names = ", ".join(missing[:-1]) + f", and {missing[-1]}"
+    return f"Clipper is missing {names}. Reinstall Clipper, or put those tools in the tools folder."
 
 
 def parse_time(value: str) -> float | None:
@@ -663,28 +697,6 @@ def clean_entry(raw: dict, index: int) -> list[dict]:
             "path": "",
         })
     return clips
-
-
-def open_dialog(initial: str) -> str:
-    import tkinter as tk
-    from tkinter import filedialog
-
-    start = Path(initial.strip().strip('"')) if initial.strip() else DOWNLOADS
-    if start.is_file() or not start.exists():
-        start = start.parent if start.parent.exists() else DOWNLOADS
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
-    try:
-        chosen = filedialog.askdirectory(
-            parent=root,
-            initialdir=str(start),
-            title="Choose a folder",
-            mustexist=False,
-        )
-    finally:
-        root.destroy()
-    return chosen or ""
 
 
 def public_job(job: dict) -> dict:
@@ -1291,9 +1303,9 @@ class NameTaken(ValueError):
 
 
 def clips_from_payload(raw_clips: list) -> list[dict]:
-    missing = [name for name, ok in tool_status().items() if not ok]
+    missing = missing_tools_message()
     if missing:
-        raise ValueError("Missing " + ", ".join(missing) + " on this computer.")
+        raise ValueError(missing)
     if not isinstance(raw_clips, list) or not raw_clips:
         raise ValueError("Add at least one clip.")
     clips: list[dict] = []
@@ -1367,9 +1379,6 @@ def run_job_file(path: Path) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) > 1 and sys.argv[1] == "--browse":
-        sys.stdout.write(open_dialog(sys.argv[2] if len(sys.argv) > 2 else ""))
-        return
     if len(sys.argv) > 2 and sys.argv[1] == "--job":
         global console_output
         console_output = "--console" in sys.argv

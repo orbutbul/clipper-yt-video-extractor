@@ -66,9 +66,9 @@ def case_parts(case: dict) -> list[dict]:
 
 @pytest.fixture(scope="module")
 def clipper(tmp_path_factory):
-    missing = [name for name, ok in server.tool_status().items() if not ok]
+    missing = server.missing_tools_message()
     if missing:
-        pytest.skip("Missing " + ", ".join(missing))
+        pytest.skip(missing)
     if shutil.which("ffprobe") is None:
         pytest.skip("ffprobe is not on PATH")
     root = tmp_path_factory.mktemp("clipper-live")
