@@ -151,6 +151,7 @@ def test_agent_save_opens_its_own_console(monkeypatch, tmp_path):
     monkeypatch.setattr(agent.native, "JOB_FILE", tmp_path / "job.json")
     monkeypatch.setattr(agent.native, "stop_download", lambda: None)
     monkeypatch.setattr(agent.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(agent.server, "missing_tools_message", lambda: "")
     reply = agent.accept_save(
         {
             "clip": {
@@ -222,7 +223,8 @@ def test_host_reveal_opens_folder(monkeypatch, tmp_path):
         assert opened["args"][:2] == ["open", "-R"]
 
 
-def test_clips_from_payload_reads_times(tmp_path):
+def test_clips_from_payload_reads_times(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "missing_tools_message", lambda: "")
     clips = server.clips_from_payload(
         [
             {

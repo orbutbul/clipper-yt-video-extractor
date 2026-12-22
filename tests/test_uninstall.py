@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+from conftest import tool_filename
+
 ROOT = Path(__file__).resolve().parents[1]
 UNINSTALL_PATH = ROOT / "scripts" / "uninstall.py"
 INSTALL_PATH = ROOT / "scripts" / "install.py"
@@ -35,7 +37,7 @@ def write_clipper_tree(root: Path) -> None:
     (root / "host" / "history.json").write_text("[]\n", encoding="utf-8")
     (root / "host" / "firefox.json").write_text("{}\n", encoding="utf-8")
     (root / "tools").mkdir()
-    (root / "tools" / "ffmpeg.exe").write_bytes(b"ffmpeg")
+    (root / "tools" / tool_filename("ffmpeg")).write_bytes(b"ffmpeg")
     (root / "ui" / "node_modules").mkdir(parents=True)
     (root / "ui" / "node_modules" / "left-pad.js").write_text("module.exports = 1\n", encoding="utf-8")
 

@@ -1,4 +1,5 @@
 import pytest
+from conftest import tool_filename
 
 import server
 
@@ -15,9 +16,9 @@ def test_tool_status_names_the_download_tools():
 def test_bundled_tools_are_preferred(tmp_path, monkeypatch):
     tools = tmp_path / "tools"
     tools.mkdir()
-    ffmpeg = tools / ("ffmpeg.exe" if server.os.name == "nt" else "ffmpeg")
-    qjs = tools / ("qjs.exe" if server.os.name == "nt" else "qjs")
-    yt_dlp = tools / ("yt-dlp.exe" if server.os.name == "nt" else "yt-dlp")
+    ffmpeg = tools / tool_filename("ffmpeg")
+    qjs = tools / tool_filename("qjs")
+    yt_dlp = tools / tool_filename("yt-dlp")
     ffmpeg.write_bytes(b"")
     qjs.write_bytes(b"")
     yt_dlp.write_bytes(b"")
@@ -32,7 +33,7 @@ def test_bundled_tools_are_preferred(tmp_path, monkeypatch):
 def test_node_is_only_a_js_runtime_fallback(tmp_path, monkeypatch):
     tools = tmp_path / "tools"
     tools.mkdir()
-    node = tools / ("node.exe" if server.os.name == "nt" else "node")
+    node = tools / tool_filename("node")
     node.write_bytes(b"")
     monkeypatch.setattr(server, "TOOLS_DIR", tools)
     monkeypatch.setattr(server, "user_tools_dir", lambda: tmp_path / "user-tools")

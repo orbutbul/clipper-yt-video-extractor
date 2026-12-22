@@ -56,7 +56,7 @@ HIDDEN_BIN = ROOT / "hidden-bin"
 TOOLS_DIR = ROOT / "tools"
 JOB_FILE = ROOT / "host" / "job.json"
 YTDLP_RELEASES = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
-YTDLP_DOWNLOAD = "https://github.com/yt-dlp/yt-dlp/releases/download/{version}/yt-dlp.exe"
+YTDLP_DOWNLOAD = "https://github.com/yt-dlp/yt-dlp/releases/download/{version}/{asset}"
 YTDLP_SUMS = "https://github.com/yt-dlp/yt-dlp/releases/download/{version}/SHA2-256SUMS"
 _ytdlp_lock = threading.Lock()
 _ytdlp_state = {
@@ -98,9 +98,20 @@ def user_tools_dir() -> Path:
     return Path.home() / ".clipper" / "tools"
 
 
+def tool_filename(name: str) -> str:
+    return f"{name}.exe" if os.name == "nt" else name
+
+
+def ytdlp_release_asset() -> str:
+    if os.name == "nt":
+        return "yt-dlp.exe"
+    if sys.platform == "darwin":
+        return "yt-dlp_macos"
+    return "yt-dlp"
+
+
 def tool_file(name: str) -> Path | None:
-    suffix = ".exe" if os.name == "nt" else ""
-    filename = f"{name}{suffix}"
+    filename = tool_filename(name)
     if name == "yt-dlp":
         updated = user_tools_dir() / filename
         if updated.is_file():
@@ -226,7 +237,8 @@ def latest_ytdlp_release() -> dict:
         for item in payload.get("assets") or []
         if isinstance(item, dict)
     }
-    exe_url = assets.get("yt-dlp.exe") or YTDLP_DOWNLOAD.format(version=version)
+    asset = ytdlp_release_asset()
+    exe_url = assets.get(asset) or YTDLP_DOWNLOAD.format(version=version, asset=asset)
     sums_url = assets.get("SHA2-256SUMS") or YTDLP_SUMS.format(version=version)
     if not exe_url.startswith("https://github.com/yt-dlp/yt-dlp/"):
         raise RuntimeError("The yt-dlp download link was not the official release.")
@@ -234,11 +246,12 @@ def latest_ytdlp_release() -> dict:
 
 
 def expected_ytdlp_hash(sums_text: str) -> str:
+    asset = ytdlp_release_asset()
     for line in sums_text.splitlines():
         parts = line.split()
-        if len(parts) >= 2 and parts[-1].endswith("yt-dlp.exe"):
+        if len(parts) >= 2 and parts[-1].endswith(asset):
             return parts[0].lower()
-    raise RuntimeError("The yt-dlp checksum list did not include yt-dlp.exe.")
+    raise RuntimeError(f"The yt-dlp checksum list did not include {asset}.")
 
 
 def check_yt_dlp_update() -> dict:
@@ -271,9 +284,10 @@ def update_yt_dlp() -> dict:
     set_ytdlp_state(updating=True, message="Updating yt-dlp…")
     folder = user_tools_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    part = folder / "yt-dlp-new.exe"
-    target = folder / "yt-dlp.exe"
-    previous = folder / "yt-dlp.prev.exe"
+    installed = tool_filename("yt-dlp")
+    part = folder / f"{installed}.part"
+    target = folder / installed
+    previous = folder / f"{installed}.prev"
     try:
         release = latest_ytdlp_release()
         current = yt_dlp_version()
@@ -292,6 +306,8 @@ def update_yt_dlp() -> dict:
         if digest != expected:
             raise RuntimeError("The downloaded yt-dlp file did not match the official checksum.")
         part.write_bytes(data)
+        if os.name != "nt":
+            part.chmod(part.stat().st_mode | 0o111)
         checked = subprocess.run(
             [str(part), "--version"],
             capture_output=True,

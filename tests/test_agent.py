@@ -1,6 +1,5 @@
 import importlib.util
 import json
-import os
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -354,13 +353,13 @@ def test_window_accepts_the_local_cookie(agent_api):
     assert body["ok"] is True
 
 
-def test_window_open_refuses_an_unknown_folder(agent_api, monkeypatch):
-    if os.name != "nt":
-        pytest.skip("this unknown-folder path is a Windows path")
+def test_window_open_refuses_an_unknown_folder(agent_api, monkeypatch, tmp_path):
     agent, base = agent_api
+    unknown = tmp_path / "not-a-clipper-folder"
+    unknown.mkdir()
     opened = []
     monkeypatch.setattr(agent.subprocess, "Popen", lambda *args, **kwargs: opened.append(args))
-    status, body = post(f"{base}/window/open", {"path": r"C:\Windows\System32"})
+    status, body = post(f"{base}/window/open", {"path": str(unknown)})
     assert status == 403
     assert body["ok"] is False
     assert opened == []

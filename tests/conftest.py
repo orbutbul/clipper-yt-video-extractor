@@ -1,6 +1,12 @@
+import os
+
 import pytest
 
 import server
+
+
+def tool_filename(name: str) -> str:
+    return f"{name}.exe" if os.name == "nt" else name
 
 
 @pytest.fixture(autouse=True)
