@@ -66,16 +66,28 @@ async function loadState() {
   let inTime = null;
   let outTime = null;
   let title = watch.title;
+  let tabState = null;
   if (tabId != null) {
     try {
-      const state = await readTabState(tabId);
-      if (state?.url && youtubeVideoId(state.url) === watch.videoId) {
-        inTime = state.inTime ?? null;
-        outTime = state.outTime ?? null;
-        if (state.title) title = state.title;
+      tabState = await readTabState(tabId);
+      if (tabState?.url && youtubeVideoId(tabState.url) === watch.videoId) {
+        inTime = tabState.inTime ?? null;
+        outTime = tabState.outTime ?? null;
+        if (tabState.title) title = tabState.title;
+      } else {
+        tabState = null;
       }
     } catch {
-      /* Title still comes from the last YouTube tab. */
+      tabState = null;
+    }
+  }
+  if (!tabState) {
+    const session = ext.storage.session;
+    const storedMarks = session ? (await session.get("marks")).marks : null;
+    if (storedMarks?.videoId === watch.videoId) {
+      inTime = storedMarks.inTime ?? null;
+      outTime = storedMarks.outTime ?? null;
+      if (storedMarks.title) title = storedMarks.title;
     }
   }
   render({ url: watch.url, title, inTime, outTime });

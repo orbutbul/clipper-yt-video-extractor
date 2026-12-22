@@ -152,14 +152,14 @@ async function controlServer(action) {
     if (result?.error && !up) {
       setStatus(result.error, "error");
     } else {
-      setStatus(up ? "Helper ready." : "Reload the add-on, then try again.", up ? "ok" : "error");
+      setStatus(up ? "Helper ready." : clipperReloadHint(), up ? "ok" : "error");
     }
   } catch (error) {
     const up = await waitForServer(true, 3000);
     serverAction = "";
     paintServer(up);
     if (up) setStatus("Helper ready.", "ok");
-    else setStatus(error.message || "Reload the add-on, then try again.", "error");
+    else setStatus(error.message || clipperReloadHint(), "error");
   } finally {
     serverAction = "";
     serverOn.disabled = false;
@@ -282,7 +282,7 @@ async function restore() {
   paintFolders(stored.recentFolders);
   const up = await probeClipperServer();
   paintServer(up);
-  if (!up) setStatus("Reload the add-on in about:debugging, then allow it to start programs.", "error");
+  if (!up) setStatus(clipperReloadHint(), "error");
 }
 
 restore();

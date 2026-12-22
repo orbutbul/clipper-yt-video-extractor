@@ -132,6 +132,31 @@ def test_mark_keys_default_and_reject_duplicates():
     assert eval_js('clipEventMatchesChord({key: "i", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false}, "i")') is False
 
 
+FIREFOX_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:128.0) Gecko/20100101 Firefox/128.0"
+CHROME_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+EDGE_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+OPERA_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/116.0.0.0"
+
+
+def test_reload_hint_names_the_running_browser():
+    assert eval_js(f'clipperBrowserName({FIREFOX_UA!r})') == "Firefox"
+    assert eval_js(f'clipperBrowserName({CHROME_UA!r})') == "Chrome"
+    assert eval_js(f'clipperBrowserName({EDGE_UA!r})') == "Edge"
+    assert eval_js(f'clipperBrowserName({OPERA_UA!r})') == "Opera"
+    assert eval_js(f'clipperExtensionsPage({FIREFOX_UA!r})') == "about:debugging"
+    assert eval_js(f'clipperExtensionsPage({CHROME_UA!r})') == "chrome://extensions"
+    assert eval_js(f'clipperExtensionsPage({EDGE_UA!r})') == "edge://extensions"
+    assert eval_js(f'clipperExtensionsPage({OPERA_UA!r})') == "opera://extensions"
+    assert "Firefox" in eval_js(f'clipperReloadHint({FIREFOX_UA!r})')
+    assert "about:debugging" in eval_js(f'clipperReloadHint({FIREFOX_UA!r})')
+    assert "Chrome" in eval_js(f'clipperReloadHint({CHROME_UA!r})')
+    assert "chrome://extensions" in eval_js(f'clipperReloadHint({CHROME_UA!r})')
+    assert "Edge" in eval_js(f'clipperReloadHint({EDGE_UA!r})')
+    assert "edge://extensions" in eval_js(f'clipperReloadHint({EDGE_UA!r})')
+    assert "Firefox" not in eval_js(f'clipperReloadHint({CHROME_UA!r})')
+    assert "about:debugging" not in eval_js(f'clipperReloadHint({CHROME_UA!r})')
+
+
 def test_format_time_marks():
     assert eval_js("formatTime(4)") == "0:04"
     assert eval_js("formatTime(65.4)") == "1:05.4"

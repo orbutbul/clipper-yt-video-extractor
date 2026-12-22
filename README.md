@@ -1,10 +1,10 @@
 # Clipper
 
-Mark a start and end while a YouTube video is playing, then save that span as an mp4 or mp3 on this computer. Nothing is sent to a clip service. Firefox only delivers the save. A program already running on the machine downloads it and shows what is happening.
+Mark a start and end while a YouTube video is playing, then save that span as an mp4 or mp3 on this computer. Nothing is sent to a clip service. The browser add-on only delivers the save. A program already running on the machine downloads it and shows what is happening.
 
 ## What you get
 
-- A Firefox toolbar popup: video title, file name, in and out marks, a folder, and Save
+- A toolbar popup in Firefox, Chrome, or Edge: video title, file name, in and out marks, a folder, and Save
 - A desktop window with the clip being saved, a queue, a rough progress bar, a log, and clips you have already saved. The window is shown in WebView2
 - Downloads that run in the background. The finished file is written to the project's `clips` folder, then moved to the folder you chose
 
@@ -19,7 +19,7 @@ Press **I** for the start and **O** for the end. If the pointer is over the time
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Fetches the YouTube media |
 | [ffmpeg](https://ffmpeg.org/) | Cuts the clip |
 | QuickJS or Node.js | yt-dlp's YouTube JavaScript runtime |
-| Firefox 121+ | The toolbar add-on |
+| Firefox 121+, Chrome, or Edge | The toolbar add-on |
 
 ```powershell
 .\Install Clipper.bat
@@ -49,7 +49,89 @@ That script builds the window, downloads the pinned tools listed in `installer\t
 
 Python 3.11 or newer has to be installed first. The installer uses the `py` launcher. The build machine also needs Node.js, because that is what builds the window.
 
-Chrome, Edge, and the other Chromium browsers do not have Firefox's Install Add-on From File button. A normal Chrome install also refuses a packed extension that did not come from the Chrome Web Store. Turn on Developer mode at `chrome://extensions` or `edge://extensions`, choose Load unpacked, and pick the `extension` folder. That unpacked add-on stays loaded after the browser closes. Firefox's about:debugging load does not.
+## Load the add-on
+
+The same `extension` folder works in Firefox, Chrome, Edge, and other Chromium browsers. Load that folder, then start Clipper before you save. After a change to the add-on files, reload the add-on in that browser and refresh the YouTube tab.
+
+The add-on talks to Clipper through a native helper named `com.clipper.host`. Loading the add-on is not enough by itself: that helper has to be registered for the browser you are using.
+
+- Windows: `scripts\build-native-host.ps1` registers the helper for Firefox, Chrome, and Edge.
+- macOS: `python3 scripts/install-mac-host.py` currently registers the helper for Firefox.
+
+### Firefox
+
+A temporary load is the usual way to run this add-on from a source checkout. Firefox unloads a temporary add-on when Firefox quits.
+
+1. Open Firefox.
+2. Go to `about:debugging`.
+3. Click **This Firefox**.
+4. Click **Load Temporary Add-on…**.
+5. Open the Clipper `extension` folder and choose `manifest.json`.
+6. If Firefox asks, allow Clipper to exchange messages with programs other than Firefox.
+7. Open a YouTube video and click the Clipper toolbar icon. Pin it from the extensions menu if it is hidden.
+
+To reload after a change: `about:debugging` → **This Firefox** → Clipper → **Reload**. Then refresh the YouTube tab.
+
+To open settings: click the gear in the Clipper popup, or go to `about:addons` → Clipper → the three-dot menu → **Preferences**.
+
+On Windows, `ClipperSetup.exe` also installs Firefox startup files so the add-on comes back every time Firefox starts. Quit Firefox completely once after that install, then open it again.
+
+A normal Firefox release will not keep an unsigned add-on installed from a file after restart. Use the temporary load above, or the Windows installer.
+
+### Chrome
+
+Chrome will not install a packed Clipper extension unless it comes from the Chrome Web Store. For a source checkout, load the unpacked folder. That unpacked add-on stays loaded after Chrome closes.
+
+1. Open Chrome.
+2. Go to `chrome://extensions`.
+3. Turn on **Developer mode** in the top-right corner.
+4. Click **Load unpacked**.
+5. Select the Clipper `extension` folder, the folder that contains `manifest.json`. Do not select a parent folder.
+6. Confirm Clipper appears in the list. The ID should be `kgekmmpoccjojaimikdjbamifdgdjfph`.
+7. Click the puzzle icon in the toolbar and pin Clipper.
+8. Open a YouTube video and click the Clipper icon.
+
+To reload after a change: `chrome://extensions` → Clipper → the reload arrow. Then refresh the YouTube tab.
+
+To open settings: click the gear in the Clipper popup, or `chrome://extensions` → Clipper → **Details** → **Extension options**.
+
+If Chrome says the native helper is missing, the helper is not registered for Chrome yet. On Windows, run `scripts\build-native-host.ps1`. Chrome on Mac still needs that helper registered before a save can work.
+
+### Edge
+
+Edge uses the same unpacked folder as Chrome.
+
+1. Open Edge.
+2. Go to `edge://extensions`.
+3. Turn on **Developer mode**.
+4. Click **Load unpacked**.
+5. Select the Clipper `extension` folder, the folder that contains `manifest.json`.
+6. Pin Clipper from the toolbar extensions menu if needed.
+7. Open a YouTube video and click the Clipper icon.
+
+To reload after a change: `edge://extensions` → Clipper → **Reload**. Then refresh the YouTube tab.
+
+To open settings: click the gear in the Clipper popup, or `edge://extensions` → Clipper → **Details** → **Extension options**.
+
+On Windows, `scripts\build-native-host.ps1` registers the native helper for Edge as well as Chrome.
+
+### Brave and other Chromium browsers
+
+These browsers load the same unpacked folder.
+
+1. Open the browser.
+2. Go to that browser's extensions page:
+   - Brave: `brave://extensions`
+   - Chromium: `chrome://extensions`
+   - Opera: `opera://extensions`
+3. Turn on **Developer mode**.
+4. Click **Load unpacked**.
+5. Select the Clipper `extension` folder.
+6. Pin Clipper, then open a YouTube video.
+
+Reload the add-on from that same extensions page after a change, then refresh the YouTube tab.
+
+Each Chromium browser looks for the native helper in its own folder. Chrome and Edge are the Chromium browsers the Windows helper script registers today.
 
 ## Start it
 
@@ -65,11 +147,11 @@ cd ..
 
 That opens the Clipper window. Leave it open while you save. Closing the window stops the program that receives saves.
 
-Load `extension/manifest.json` from `about:debugging` as a temporary add-on. After a change to the add-on, reload it there and refresh the YouTube tab.
+Load the add-on in the browser you use, as described above. After a change to the add-on, reload it in that browser and refresh the YouTube tab.
 
 The popup can leave the folder blank. A blank folder means the `clips` folder next to `server.py`. Typing a folder, or picking one in the Clipper window, is where the finished file is moved.
 
-Quality, padding, and the download mode still live on the add-on settings page: **about:addons → Clipper → Preferences**.
+Quality, padding, and the download mode still live on the add-on settings page. Open that page from the gear in the popup. In Firefox you can also use **about:addons → Clipper → Preferences**. In Chrome or Edge, use the add-on's **Details** page → **Extension options**.
 
 ## How a save moves
 
@@ -85,10 +167,10 @@ Note: look for two streams messing up the loading bar. Best-quality saves often 
 ## Repository layout
 
 ```
-host/agent.py        The program Firefox talks to, and the WebView2 window
+host/agent.py        The program the add-on talks to, and the WebView2 window
 ui/                  The window face: React, Tailwind, and the built files
 server.py            yt-dlp and ffmpeg
-extension/           Firefox add-on
+extension/           Browser add-on for Firefox, Chrome, and Edge
 host/                Native-messaging helper used by the settings page
 scripts/             Build, test, and uninstall helpers
 ```

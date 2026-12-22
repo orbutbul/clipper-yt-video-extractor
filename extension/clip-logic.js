@@ -301,3 +301,36 @@ async function probeClipperServer() {
     return false;
   }
 }
+
+function clipperBrowserName(userAgent) {
+  const ua = String(userAgent ?? globalThis.navigator?.userAgent ?? "");
+  if (/Edg\//i.test(ua)) return "Edge";
+  if (/OPR\//i.test(ua)) return "Opera";
+  if (/Firefox\//i.test(ua) || /FxiOS\//i.test(ua)) return "Firefox";
+  if (globalThis.navigator?.brave) return "Brave";
+  if (/Chrome\//i.test(ua) || /Chromium\//i.test(ua) || /CriOS\//i.test(ua)) return "Chrome";
+  if (globalThis.browser?.runtime?.getBrowserInfo) return "Firefox";
+  return "";
+}
+
+function clipperExtensionsPage(userAgent) {
+  const name = clipperBrowserName(userAgent);
+  if (name === "Firefox") return "about:debugging";
+  if (name === "Edge") return "edge://extensions";
+  if (name === "Opera") return "opera://extensions";
+  if (name === "Brave") return "brave://extensions";
+  if (name === "Chrome") return "chrome://extensions";
+  return "";
+}
+
+function clipperReloadHint(userAgent) {
+  const name = clipperBrowserName(userAgent);
+  const page = clipperExtensionsPage(userAgent);
+  if (name === "Firefox") {
+    return `Reload Clipper in Firefox at ${page}, allow it to talk to other programs, then try again.`;
+  }
+  if (name && page) {
+    return `Reload Clipper in ${name} at ${page}, then try again.`;
+  }
+  return "Reload the Clipper add-on, then try again.";
+}

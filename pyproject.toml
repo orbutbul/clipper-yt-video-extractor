@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "clipper-yt-video-extractor"
 version = "1.6.2"
-description = "Local YouTube clip extractor using yt-dlp, ffmpeg, and an optional Firefox extension."
+description = "Local YouTube clip extractor using yt-dlp, ffmpeg, and an optional browser extension."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

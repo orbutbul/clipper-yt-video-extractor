@@ -4,7 +4,48 @@ if (typeof importScripts === "function") {
 
 const ext = globalThis.browser ?? globalThis.chrome;
 const AGENT = "http://127.0.0.1:8734";
+const SESSION_KEYS = ["watch", "agentToken", "defaults", "marks"];
 let agentToken = "";
+let savedWatch = null;
+let cachedDefaults = null;
+let savedMarks = null;
+let restorePromise = null;
+
+function sessionStore() {
+  return ext.storage.session || null;
+}
+
+async function writeSession(values) {
+  const store = sessionStore();
+  if (!store) return;
+  await store.set(values);
+}
+
+async function removeSession(keys) {
+  const store = sessionStore();
+  if (!store) return;
+  await store.remove(keys);
+}
+
+async function restoreWorker() {
+  const store = sessionStore();
+  const stored = store ? await store.get(SESSION_KEYS) : {};
+  if (stored.watch?.url) savedWatch = stored.watch;
+  if (stored.agentToken) agentToken = String(stored.agentToken);
+  if (stored.defaults?.folder) cachedDefaults = stored.defaults;
+  if (stored.marks?.videoId) savedMarks = stored.marks;
+  if (!savedWatch?.url) {
+    const local = await ext.storage.local.get("watch");
+    if (local.watch?.url) savedWatch = local.watch;
+  }
+}
+
+function readyWorker() {
+  if (!restorePromise) {
+    restorePromise = restoreWorker().catch(() => {});
+  }
+  return restorePromise;
+}
 
 async function loadAgentToken() {
   if (agentToken) return agentToken;
@@ -13,7 +54,13 @@ async function loadAgentToken() {
     throw new Error(payload?.error || "Clipper isn't running on this computer. Start it, then save again.");
   }
   agentToken = payload.token;
+  await writeSession({ agentToken });
   return agentToken;
+}
+
+async function clearAgentToken() {
+  agentToken = "";
+  await removeSession("agentToken");
 }
 
 async function agentRequest(path, payload, timeoutMs = 8000, retried = false) {
@@ -31,7 +78,7 @@ async function agentRequest(path, payload, timeoutMs = 8000, retried = false) {
     });
     const data = await response.json();
     if (response.status === 401 && !retried) {
-      agentToken = "";
+      await clearAgentToken();
       return agentRequest(path, payload, timeoutMs, true);
     }
     if (!response.ok || data?.ok === false) {
@@ -55,8 +102,6 @@ async function agentRequest(path, payload, timeoutMs = 8000, retried = false) {
   }
 }
 
-let savedWatch = null;
-
 function cleanTitle(title) {
   return String(title || "")
     .replace(/^\(\d+\)\s*/, "")
@@ -77,7 +122,7 @@ function watchFromTab(tab) {
   };
 }
 
-function commitWatch(watch) {
+async function commitWatch(watch) {
   if (!watch?.url || !watch.videoId) return;
   const prev = savedWatch;
   if (
@@ -87,14 +132,32 @@ function commitWatch(watch) {
     && prev.title === watch.title
     && prev.tabId === watch.tabId
   ) {
-    if (watch.source) savedWatch = { ...prev, source: watch.source };
+    if (watch.source) {
+      savedWatch = { ...prev, source: watch.source };
+      await writeSession({ watch: savedWatch });
+      await ext.storage.local.set({ watch: savedWatch });
+    }
     return;
   }
   savedWatch = watch;
-  ext.storage.local.set({ watch });
+  await ext.storage.local.set({ watch });
+  await writeSession({ watch });
 }
 
-function rememberTab(tab) {
+async function commitMarks(message, tab) {
+  if (!tab || !message?.videoId) return;
+  savedMarks = {
+    videoId: message.videoId,
+    url: message.url || "",
+    title: message.title || "",
+    tabId: tab.id,
+    inTime: message.inTime ?? null,
+    outTime: message.outTime ?? null,
+  };
+  await writeSession({ marks: savedMarks });
+}
+
+async function rememberTab(tab) {
   const watch = watchFromTab(tab);
   if (!watch) return;
   const pageTitle = savedWatch?.source === "page"
@@ -106,20 +169,21 @@ function rememberTab(tab) {
   } else {
     watch.source = "tab";
   }
-  commitWatch(watch);
+  await commitWatch(watch);
 }
 
-function rememberPage(message, tab) {
+async function rememberPage(message, tab) {
   if (!message?.url || !tab) return;
   const videoId = message.videoId || youtubeVideoId(message.url);
   if (!videoId) return;
-  commitWatch({
+  await commitWatch({
     videoId,
     url: message.url,
     title: message.title || cleanTitle(tab.title) || "YouTube video",
     tabId: tab.id,
     source: "page",
   });
+  await commitMarks({ ...message, videoId }, tab);
 }
 
 function updateBadge(message, sender) {
@@ -130,6 +194,11 @@ function updateBadge(message, sender) {
   else if (message.outTime != null) text = "O";
   ext.action.setBadgeText({ text, tabId: sender.tab.id });
   ext.action.setBadgeBackgroundColor({ color: "#1c2633", tabId: sender.tab.id });
+}
+
+function restoreBadge() {
+  if (savedMarks?.tabId == null) return;
+  updateBadge(savedMarks, { tab: { id: savedMarks.tabId } });
 }
 
 function withTimeout(promise, ms, message) {
@@ -196,7 +265,7 @@ async function nativeHost(action, extra = {}) {
 function failureText(error) {
   const text = String(error?.message || error || "");
   if (/Failed to fetch|NetworkError|native host|helper didn't answer/i.test(text)) {
-    return "Reload Clipper in about:debugging, allow it to start programs, then try again.";
+    return clipperReloadHint();
   }
   return text || "Something went wrong.";
 }
@@ -221,15 +290,23 @@ function parentFolder(filePath) {
   return cut > 0 ? text.slice(0, cut) : "";
 }
 
-let cachedDefaults = null;
+async function rememberDefaults(value) {
+  cachedDefaults = value;
+  if (value?.folder) await writeSession({ defaults: value });
+  return value;
+}
 
 async function readDefaults() {
   if (cachedDefaults?.folder) return cachedDefaults;
   try {
     const data = await agentRequest("/defaults");
     if (data?.folder) {
-      cachedDefaults = { ok: true, folder: data.folder, format: data.format || "mp4", quality: data.quality || "best" };
-      return cachedDefaults;
+      return rememberDefaults({
+        ok: true,
+        folder: data.folder,
+        format: data.format || "mp4",
+        quality: data.quality || "best",
+      });
     }
   } catch {
     /* The helper may not expose /defaults. */
@@ -238,8 +315,7 @@ async function readDefaults() {
     const probe = await nativeHost("exists", { folder: "", name: "clip", format: "mp4" });
     const folder = parentFolder(probe?.path);
     if (folder) {
-      cachedDefaults = { ok: true, folder, format: "mp4", quality: "best" };
-      return cachedDefaults;
+      return rememberDefaults({ ok: true, folder, format: "mp4", quality: "best" });
     }
   } catch {
     /* Empty folder is rejected until a path is known. */
@@ -257,7 +333,9 @@ async function fileExists({ folder, name, format }) {
   const path = payload.path || "";
   if (!folder && path) {
     const discovered = parentFolder(path);
-    if (discovered) cachedDefaults = { ok: true, folder: discovered, format: "mp4", quality: "best" };
+    if (discovered) {
+      await rememberDefaults({ ok: true, folder: discovered, format: "mp4", quality: "best" });
+    }
   }
   return { exists: !!payload.exists, path };
 }
@@ -304,10 +382,10 @@ async function cancelSave(id) {
   return { ok: true };
 }
 
-ext.runtime.onMessage.addListener((message, sender) => {
+async function handleRuntimeMessage(message, sender) {
   if (message?.type === "marks") {
     updateBadge(message, sender);
-    rememberPage(message, sender.tab);
+    await rememberPage(message, sender.tab);
     return;
   }
   if (message?.type === "browse") {
@@ -350,6 +428,10 @@ ext.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === "server") {
     return serverControl(message.action).catch((error) => ({ ok: false, error: failureText(error) }));
   }
+}
+
+ext.runtime.onMessage.addListener((message, sender) => {
+  return readyWorker().then(() => handleRuntimeMessage(message, sender));
 });
 
 async function agentAlive() {
@@ -384,7 +466,7 @@ async function serverControl(action) {
   return { ok: ready, ready, running: ready };
 }
 
-async function stopIfFirefoxClosed() {
+async function stopIfBrowserClosed() {
   try {
     const windows = await ext.windows.getAll();
     if (windows.length) return;
@@ -394,19 +476,22 @@ async function stopIfFirefoxClosed() {
   try {
     await nativeHost("off");
   } catch {
-    /* Firefox is going away */
+    /* The browser is going away */
   }
 }
 
 if (ext.windows?.onRemoved) {
   ext.windows.onRemoved.addListener(() => {
-    stopIfFirefoxClosed();
+    readyWorker().then(() => stopIfBrowserClosed()).catch(() => {});
   });
 }
 
 if (ext.tabs?.onActivated) {
   ext.tabs.onActivated.addListener(({ tabId }) => {
-    ext.tabs.get(tabId).then(rememberTab).catch(() => {});
+    readyWorker()
+      .then(() => ext.tabs.get(tabId))
+      .then(rememberTab)
+      .catch(() => {});
   });
 }
 
@@ -414,17 +499,19 @@ if (ext.tabs?.onUpdated) {
   ext.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (!tab.active) return;
     if (!changeInfo.url && !changeInfo.title) return;
-    rememberTab(tab);
+    readyWorker().then(() => rememberTab(tab)).catch(() => {});
   });
 }
 
-ext.storage.local.get("watch").then((stored) => {
-  if (!savedWatch && stored.watch?.url) savedWatch = stored.watch;
-}).finally(() => {
-  ext.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => {
-    if (tabs[0]) rememberTab(tabs[0]);
-  }).catch(() => {});
-});
+readyWorker()
+  .then(() => {
+    restoreBadge();
+    return ext.tabs.query({ active: true, lastFocusedWindow: true });
+  })
+  .then((tabs) => {
+    if (tabs[0]) return rememberTab(tabs[0]);
+  })
+  .catch(() => {});
 
 try {
   ext.action.setPopup({ popup: "popup.html" });
