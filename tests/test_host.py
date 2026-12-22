@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -143,6 +144,7 @@ def test_agent_save_opens_its_own_console(monkeypatch, tmp_path):
     def fake_popen(args, **kwargs):
         started["args"] = list(args)
         started["flags"] = kwargs.get("creationflags") or 0
+        started["session"] = bool(kwargs.get("start_new_session"))
         return Finished()
 
     monkeypatch.setattr(agent, "HOST_DIR", tmp_path)
@@ -165,8 +167,11 @@ def test_agent_save_opens_its_own_console(monkeypatch, tmp_path):
     while time.time() < deadline and "args" not in started:
         time.sleep(0.02)
     assert "--console" not in started["args"]
-    assert started["flags"] & subprocess.CREATE_NO_WINDOW
-    assert started["flags"] & subprocess.CREATE_NEW_CONSOLE == 0
+    if os.name == "nt":
+        assert started["flags"] & subprocess.CREATE_NO_WINDOW
+        assert started["flags"] & subprocess.CREATE_NEW_CONSOLE == 0
+    else:
+        assert started["session"] is True
     assert (tmp_path / f"job-{reply['id']}.json").exists()
 
 
@@ -197,7 +202,7 @@ def test_host_browse_starts_visible_picker(monkeypatch, tmp_path):
     assert started["flags"] & getattr(host.subprocess, "CREATE_NO_WINDOW", 0) == 0
 
 
-def test_host_reveal_opens_explorer(monkeypatch, tmp_path):
+def test_host_reveal_opens_folder(monkeypatch, tmp_path):
     host = load_host()
     opened = {}
     file = tmp_path / "clip.mp4"
@@ -210,8 +215,11 @@ def test_host_reveal_opens_explorer(monkeypatch, tmp_path):
     monkeypatch.setattr(host.subprocess, "Popen", fake_popen)
     reply = host.handle({"action": "reveal", "path": str(file)})
     assert reply["ok"] is True
-    assert opened["args"][0] == "explorer"
-    assert opened["args"][1].startswith("/select,")
+    if os.name == "nt":
+        assert opened["args"][0] == "explorer"
+        assert opened["args"][1].startswith("/select,")
+    else:
+        assert opened["args"][:2] == ["open", "-R"]
 
 
 def test_clips_from_payload_reads_times(tmp_path):

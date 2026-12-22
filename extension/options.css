@@ -23,7 +23,7 @@ html, body {
   min-height: 100%;
   background: var(--bg);
   color: var(--ink);
-  font: 16px/1.45 "Segoe UI", sans-serif;
+  font: 16px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 main {
@@ -222,7 +222,7 @@ kbd {
   border-radius: 6px;
   background: var(--field);
   color: var(--accent);
-  font: 12px/1.6 ui-monospace, Consolas, monospace;
+  font: 12px/1.6 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 
 #status { min-height: 1.3em; margin: 0; color: var(--muted); }

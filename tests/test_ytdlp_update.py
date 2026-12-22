@@ -32,8 +32,9 @@ def isolate_ytdlp_state(tmp_path, monkeypatch):
 
 
 def test_user_yt_dlp_is_preferred_over_the_bundled_copy(tmp_path):
-    bundled = tmp_path / "bundled-tools" / "yt-dlp.exe"
-    updated = tmp_path / "user-tools" / "yt-dlp.exe"
+    name = "yt-dlp.exe" if server.os.name == "nt" else "yt-dlp"
+    bundled = tmp_path / "bundled-tools" / name
+    updated = tmp_path / "user-tools" / name
     bundled.write_bytes(b"bundled")
     updated.parent.mkdir()
     updated.write_bytes(b"updated")

@@ -7,14 +7,14 @@ small and named for the change they introduce (`feat:`, `fix:`, `docs:`,
 ## Setup
 
 ```powershell
-py -3 -m pip install -r requirements.txt
+py -3 scripts\install.py
 py -3 -m pip install -e ".[dev]"
 ```
 
 ## Checks
 
 ```powershell
-py -3 -m py_compile server.py host\host.py host\agent.py
+py -3 -m py_compile server.py host\host.py host\agent.py scripts\uninstall.py scripts\install.py scripts\tool_snapshot.py
 py -3 -m pytest -q
 ruff check .
 ```

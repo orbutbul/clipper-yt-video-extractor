@@ -22,8 +22,16 @@ Press **I** for the start and **O** for the end. If the pointer is over the time
 | Firefox 121+ | The toolbar add-on |
 
 ```powershell
-py -3 -m pip install -r requirements.txt
+.\Install Clipper.bat
 ```
+
+On macOS:
+
+```bash
+python3 scripts/install.py
+```
+
+That records which shared tools are already on this computer, then installs Clipper's Python packages.
 
 A source checkout can use ffmpeg and a JavaScript runtime from `PATH`. The Windows installer ships private copies of yt-dlp, ffmpeg, and QuickJS.
 
@@ -72,6 +80,8 @@ Quality, padding, and the download mode still live on the add-on settings page: 
 
 The bar sits near 20% when the download starts and near 90% when that download finishes. The rest of the bar is finding the video, cutting, and moving the file. The percent is a guide, not a byte count.
 
+Note: look for two streams messing up the loading bar. Best-quality saves often download video and audio separately, and each stream reports its own 0–100%. Reinvestigate the loading bar.
+
 ## Repository layout
 
 ```
@@ -80,7 +90,7 @@ ui/                  The window face: React, Tailwind, and the built files
 server.py            yt-dlp and ffmpeg
 extension/           Firefox add-on
 host/                Native-messaging helper used by the settings page
-scripts/             Build and test helpers
+scripts/             Build, test, and uninstall helpers
 ```
 
 ## Tests
@@ -96,6 +106,120 @@ Live cases hit real YouTube videos and are not part of CI:
 ```powershell
 .\scripts\run-live-tests.ps1
 ```
+
+## Uninstall
+
+Use this when you want Clipper off the computer. The uninstaller stops the local program, undoes the Firefox and native-host setup, deletes clips saved inside the Clipper folder, and deletes that folder. Clips you already moved to another folder stay where they are.
+
+### Before you start
+
+1. Close the Clipper window.
+2. If you saved clips into the repo's `clips` folder and want to keep them, copy them somewhere else first. Uninstall deletes that folder.
+3. If you want to see the plan before anything is removed, run a dry run first.
+
+Windows dry run:
+
+```powershell
+.\Uninstall Clipper.bat --dry-run
+```
+
+macOS dry run:
+
+```bash
+python3 scripts/uninstall.py --dry-run
+```
+
+The dry run prints every file, registration, package, and folder that would be removed. It does not delete anything.
+
+### Uninstall a source checkout
+
+On Windows, double-click `Uninstall Clipper.bat`, or run:
+
+```powershell
+.\Uninstall Clipper.bat
+```
+
+From a Windows terminal:
+
+```powershell
+py -3 scripts\uninstall.py
+```
+
+On macOS:
+
+```bash
+python3 scripts/uninstall.py
+```
+
+The script asks for confirmation. Pass `--yes` to skip that prompt:
+
+```powershell
+py -3 scripts\uninstall.py --yes
+```
+
+```bash
+python3 scripts/uninstall.py --yes
+```
+
+By default this deletes the Clipper folder you ran it from. Pass `--keep-repo` if you want the source files to stay.
+
+### Uninstall the Windows installer copy
+
+If Clipper was installed with `ClipperSetup.exe`, use Windows Settings → Apps → Clipper → Uninstall, or run `Uninstall Clipper.bat` from the install folder. That path removes the installed copy under Program Files. It does not delete a separate source checkout.
+
+Windows may ask for permission to remove Clipper's Firefox startup files from the Firefox install folder. Allow that prompt. If those files stay behind, Firefox can fail to start.
+
+### What uninstall removes
+
+- The running Clipper window and download processes
+- Firefox startup files Clipper added: `clipper.cfg` and `clipper-autoconfig.js`
+- Native-host registration for Firefox, and for Chrome or Edge if that helper was registered
+- Desktop and Start menu shortcuts
+- Clipper's app-data folder, including the local token and any yt-dlp copy Clipper updated for itself
+- Clips saved in the repo's `clips` folder
+- Generated files such as `ui\node_modules`, `tools`, and build output
+- The Clipper folder itself, unless `--keep-repo` is set
+- The Clipper Python package, if it was installed
+
+### What uninstall leaves alone
+
+- Clips saved outside the Clipper folder, including a folder you picked in the popup or the Clipper window
+- Python, Firefox, and Node.js, unless you pass a `--remove` flag for that tool
+- ffmpeg, yt-dlp, QuickJS, and pywebview, if they were already on this computer before Clipper was installed
+- Any shared tool, if Clipper has no install snapshot. In that case uninstall keeps those tools unless you pass a `--remove` flag
+
+The install snapshot is written by `Install Clipper.bat`, `python3 scripts/install.py`, the Windows installer, or the Mac host installer. It records which shared tools were already present. Uninstall uses that record so it only removes ffmpeg, yt-dlp, QuickJS, or pywebview when they were missing beforehand.
+
+### Shared-tool flags
+
+Keep a tool even if Clipper would otherwise remove it:
+
+```powershell
+py -3 scripts\uninstall.py --keep-ffmpeg --keep-yt-dlp --keep-quickjs --keep-pywebview
+```
+
+Remove a tool even if it was already installed:
+
+```powershell
+py -3 scripts\uninstall.py --remove-ffmpeg --remove-yt-dlp --remove-quickjs --remove-pywebview
+```
+
+Python, Firefox, and Node.js stay unless you ask for them to go:
+
+```powershell
+py -3 scripts\uninstall.py --remove-python --remove-firefox --remove-node
+```
+
+`--keep-python`, `--keep-firefox`, and `--keep-node` are accepted as well. `--keep-packages` leaves Clipper's Python packages installed. `--keep-repo` leaves the source folder, but still deletes clips saved in that folder's `clips` directory.
+
+On macOS, use `python3 scripts/uninstall.py` with the same flags.
+
+### After uninstall
+
+1. Quit Firefox completely, then open it again. The Clipper add-on is loaded at startup, so it stays until Firefox restarts.
+2. If the Clipper button is still on the toolbar after that restart, open `about:addons` and remove Clipper if it is listed.
+3. If you used Chrome or Edge, remove the unpacked Clipper add-on from `chrome://extensions` or `edge://extensions`.
+4. If Windows asked for permission and the Firefox startup files are still there, run `Uninstall Clipper.bat` again as administrator, or delete `clipper.cfg` and `defaults\pref\clipper-autoconfig.js` from the Firefox install folder.
 
 ## License
 
