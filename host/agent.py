@@ -421,19 +421,22 @@ def launch_console(request_path: Path) -> subprocess.Popen | None:
     exe = Path(sys.executable)
     python = exe if exe.name.lower() != "pythonw.exe" else exe.with_name("python.exe")
     command = [str(python if python.exists() else exe), "-u", str(ROOT / "server.py"), "--job", str(request_path)]
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP
-    if SHOW_DOWNLOAD_WINDOW and getattr(subprocess, "CREATE_NEW_CONSOLE", 0):
-        command.append("--console")
-        flags |= subprocess.CREATE_NEW_CONSOLE
+    popen_kwargs: dict = {
+        "cwd": str(ROOT),
+        "close_fds": True,
+        "stdin": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP
+        if SHOW_DOWNLOAD_WINDOW and getattr(subprocess, "CREATE_NEW_CONSOLE", 0):
+            command.append("--console")
+            flags |= subprocess.CREATE_NEW_CONSOLE
+        else:
+            flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        popen_kwargs["creationflags"] = flags
     else:
-        flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    proc = subprocess.Popen(
-        command,
-        cwd=str(ROOT),
-        creationflags=flags,
-        close_fds=True,
-        stdin=subprocess.DEVNULL,
-    )
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(command, **popen_kwargs)
     global active_download
     active_download = proc
     return proc
@@ -665,6 +668,15 @@ def open_place(path: str) -> bool:
         target_key = path_key(target)
         allowed = target_key == root_key or target_key.startswith(root_key + os.sep)
     if not allowed:
+        return False
+    if sys.platform == "darwin":
+        if target.is_file():
+            subprocess.Popen(["open", "-R", str(target)])
+            return True
+        folder = target if target.is_dir() else target.parent
+        if folder.exists():
+            subprocess.Popen(["open", str(folder)])
+            return True
         return False
     if target.is_file():
         subprocess.Popen(["explorer", f"/select,{target}"])

@@ -12,6 +12,26 @@ def pick(initial: str) -> str:
     start = Path(initial) if initial else Path.home() / "Downloads"
     if start.is_file() or not start.exists():
         start = start.parent if start.parent.exists() else Path.home() / "Downloads"
+    if sys.platform == "darwin":
+        start_literal = str(start).replace("\\", "\\\\").replace('"', '\\"')
+        script = (
+            'POSIX path of (choose folder with prompt "Choose a folder" '
+            f'default location POSIX file "{start_literal}")'
+        )
+        try:
+            result = subprocess.run(
+                ["osascript", "-e", script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+            )
+        except Exception:
+            return ""
+        if result.returncode == 0:
+            return (result.stdout or "").strip().rstrip("/")
+        return ""
     if os.name != "nt":
         return ""
     try:

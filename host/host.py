@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import struct
 import subprocess
 import sys
@@ -20,6 +21,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 def token_file() -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
     return base / "Clipper" / "agent.token"
@@ -55,6 +58,12 @@ def send_message(payload: dict) -> None:
 def taskkill(pid: int) -> None:
     if pid <= 0:
         return
+    if os.name != "nt":
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        return
     try:
         subprocess.run(
             ["taskkill", "/PID", str(pid), "/T", "/F"],
@@ -69,42 +78,68 @@ def taskkill(pid: int) -> None:
 def helper_pids() -> list[int]:
     marker = str(ROOT).lower()
     self_pid = os.getpid()
-    script = (
-        "Get-CimInstance Win32_Process | "
-        "Where-Object { $_.Name -match '^(ffmpeg|yt-dlp|python|pythonw)\\.exe$' } | "
-        "Select-Object ProcessId, Name, CommandLine | ConvertTo-Json -Compress"
-    )
-    try:
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", script],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=6,
-            creationflags=NO_WINDOW,
+    rows: list[tuple[int, str]] = []
+    if os.name == "nt":
+        script = (
+            "Get-CimInstance Win32_Process | "
+            "Where-Object { $_.Name -match '^(ffmpeg|yt-dlp|python|pythonw)\\.exe$' } | "
+            "Select-Object ProcessId, Name, CommandLine | ConvertTo-Json -Compress"
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    raw = (result.stdout or "").strip()
-    if not raw:
-        return []
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-    if isinstance(data, dict):
-        data = [data]
-    pids: list[int] = []
-    for item in data:
         try:
-            pid = int(item.get("ProcessId") or 0)
-        except (TypeError, ValueError):
-            continue
-        cmd = str(item.get("CommandLine") or "").lower()
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=6,
+                creationflags=NO_WINDOW,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        raw = (result.stdout or "").strip()
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return []
+        if isinstance(data, dict):
+            data = [data]
+        for item in data:
+            try:
+                pid = int(item.get("ProcessId") or 0)
+            except (TypeError, ValueError):
+                continue
+            rows.append((pid, str(item.get("CommandLine") or "")))
+    else:
+        try:
+            result = subprocess.run(
+                ["ps", "-ax", "-o", "pid=,command="],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=6,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        for line in (result.stdout or "").splitlines():
+            text = line.strip()
+            if not text:
+                continue
+            pid_text, _, cmd = text.partition(" ")
+            try:
+                pid = int(pid_text)
+            except ValueError:
+                continue
+            rows.append((pid, cmd))
+    pids: list[int] = []
+    for pid, command in rows:
+        cmd = command.lower()
         if pid <= 0 or pid == self_pid or marker not in cmd:
             continue
-        if "host.py" in cmd or "host-launcher" in cmd:
+        if "host.py" in cmd or "host-launcher" in cmd or "clipper-host" in cmd:
             continue
         if (
             "server.py" in cmd
@@ -112,6 +147,7 @@ def helper_pids() -> list[int]:
             or "yt-dlp" in cmd
             or "ffmpeg" in cmd
             or "\\_work\\" in cmd
+            or "/_work/" in cmd
         ):
             pids.append(pid)
     return pids
@@ -168,6 +204,19 @@ def start_job(clips: list) -> dict:
     pythonw = exe.with_name("pythonw.exe")
     console_python = exe if exe.name.lower() != "pythonw.exe" else exe.with_name("python.exe")
     new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    if os.name != "nt":
+        log_path = HOST_DIR / "server.log"
+        log = open(log_path, "a", encoding="utf-8")
+        subprocess.Popen(
+            [str(exe), str(ROOT / "server.py"), "--job", str(request_path)],
+            cwd=str(ROOT),
+            start_new_session=True,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+        )
+        return {"ok": True, "id": job_id}
     if SHOW_DOWNLOAD_CONSOLE and new_console:
         launcher = str(console_python if console_python.exists() else exe)
         opener = str(pythonw if pythonw.exists() else exe)
@@ -234,6 +283,13 @@ def pick_folder(initial: str) -> str:
     launcher = str(pythonw if pythonw.exists() else exe)
     flags = 0
     startup = None
+    popen_kwargs: dict = {
+        "cwd": str(ROOT),
+        "close_fds": True,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
     if os.name == "nt":
         flags = (
             getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -243,16 +299,14 @@ def pick_folder(initial: str) -> str:
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = 1
+        popen_kwargs["creationflags"] = flags
+        popen_kwargs["startupinfo"] = startup
+    else:
+        popen_kwargs["start_new_session"] = True
     try:
         proc = subprocess.Popen(
             [launcher, str(HOST_DIR / "pick_folder.py"), str(start), str(result_path)],
-            cwd=str(ROOT),
-            creationflags=flags,
-            startupinfo=startup,
-            close_fds=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            **popen_kwargs,
         )
         deadline = time.time() + 300
         while time.time() < deadline:
@@ -291,6 +345,15 @@ def reveal_payload(message: dict) -> dict:
     if not raw:
         raise ValueError("No file to open.")
     target = Path(raw)
+    if sys.platform == "darwin":
+        if target.is_file():
+            subprocess.Popen(["open", "-R", str(target)])
+            return {"ok": True}
+        folder = target if target.is_dir() else target.parent
+        if not folder.exists():
+            raise ValueError("That file is gone.")
+        subprocess.Popen(["open", str(folder)])
+        return {"ok": True}
     if target.is_file():
         subprocess.Popen(["explorer", f"/select,{target}"], creationflags=NO_WINDOW)
         return {"ok": True}

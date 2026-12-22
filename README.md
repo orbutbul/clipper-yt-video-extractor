@@ -72,6 +72,8 @@ Quality, padding, and the download mode still live on the add-on settings page: 
 
 The bar sits near 20% when the download starts and near 90% when that download finishes. The rest of the bar is finding the video, cutting, and moving the file. The percent is a guide, not a byte count.
 
+Note: look for two streams messing up the loading bar. Best-quality saves often download video and audio separately, and each stream reports its own 0–100%. Reinvestigate the loading bar.
+
 ## Repository layout
 
 ```
