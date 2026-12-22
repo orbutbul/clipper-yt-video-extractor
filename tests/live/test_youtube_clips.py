@@ -7,12 +7,12 @@ Files land in a temp folder and are deleted when the suite ends.
 
 import json
 import shutil
-import subprocess
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from media import ffmpeg_ok, probe
 
 import server
 
@@ -22,29 +22,6 @@ STALE_OUTPUT = Path(__file__).resolve().parent / "output"
 
 def load_cases() -> list[dict]:
     return json.loads(CASES.read_text(encoding="utf-8"))
-
-
-def probe(path: Path) -> dict:
-    result = subprocess.run(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration,bit_rate:stream=codec_type,codec_name,height,sample_rate,bit_rate",
-            "-of",
-            "json",
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    if result.returncode != 0:
-        raise AssertionError(result.stderr or "ffprobe failed")
-    return json.loads(result.stdout or "{}")
 
 
 def case_parts(case: dict) -> list[dict]:
@@ -69,8 +46,8 @@ def clipper(tmp_path_factory):
     missing = server.missing_tools_message()
     if missing:
         pytest.skip(missing)
-    if shutil.which("ffprobe") is None:
-        pytest.skip("ffprobe is not on PATH")
+    if not ffmpeg_ok():
+        pytest.skip("ffmpeg is not available")
     root = tmp_path_factory.mktemp("clipper-live")
     if STALE_OUTPUT.exists():
         shutil.rmtree(STALE_OUTPUT, ignore_errors=True)

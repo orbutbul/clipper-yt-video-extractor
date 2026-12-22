@@ -23,7 +23,6 @@ export type YtDlpState = {
 export type ToolState = {
   yt_dlp: boolean;
   ffmpeg: boolean;
-  ffprobe: boolean;
   js_runtime: boolean;
 };
 

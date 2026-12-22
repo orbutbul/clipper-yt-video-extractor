@@ -17,7 +17,7 @@ Press **I** for the start and **O** for the end. If the pointer is over the time
 | Windows | The window, the folder picker, and the hidden download are Windows-specific |
 | Python 3.11+ | The local program and the download script |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Fetches the YouTube media |
-| [ffmpeg](https://ffmpeg.org/) and ffprobe | Cuts the clip |
+| [ffmpeg](https://ffmpeg.org/) | Cuts the clip |
 | QuickJS or Node.js | yt-dlp's YouTube JavaScript runtime |
 | Firefox 121+ | The toolbar add-on |
 
@@ -25,7 +25,7 @@ Press **I** for the start and **O** for the end. If the pointer is over the time
 py -3 -m pip install -r requirements.txt
 ```
 
-A source checkout can use ffmpeg and a JavaScript runtime from `PATH`. The Windows installer ships private copies of yt-dlp, ffmpeg, ffprobe, and QuickJS.
+A source checkout can use ffmpeg and a JavaScript runtime from `PATH`. The Windows installer ships private copies of yt-dlp, ffmpeg, and QuickJS.
 
 ## Install on Windows
 

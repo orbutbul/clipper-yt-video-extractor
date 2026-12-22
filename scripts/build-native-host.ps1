@@ -14,7 +14,7 @@ $hiddenFfmpeg = Join-Path $hidden "ffmpeg.exe"
 if ($LASTEXITCODE -ne 0) { throw "clipper-host.exe failed to build." }
 & $csc /nologo /target:winexe "/out:$hiddenFfmpeg" (Join-Path $hostDir "hidden-run.cs")
 if ($LASTEXITCODE -ne 0) { throw "hidden ffmpeg launcher failed to build." }
-Copy-Item -Force $hiddenFfmpeg (Join-Path $hidden "ffprobe.exe")
+Remove-Item -Force (Join-Path $hidden "ffprobe.exe") -ErrorAction SilentlyContinue
 Remove-Item -Force (Join-Path $hidden "node.exe") -ErrorAction SilentlyContinue
 
 $exe = (Join-Path $hostDir "clipper-host.exe") -replace "\\", "\\"

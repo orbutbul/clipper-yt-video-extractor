@@ -41,7 +41,6 @@ Source: "..\clips\.gitkeep"; DestDir: "{app}\clips"; Flags: ignoreversion
 Source: "..\ui\dist\*"; DestDir: "{app}\ui\dist"; Flags: recursesubdirs ignoreversion
 Source: "..\tools\yt-dlp.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\tools\ffmpeg.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
-Source: "..\tools\ffprobe.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\tools\qjs.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 
 [Icons]

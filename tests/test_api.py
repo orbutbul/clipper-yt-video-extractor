@@ -7,7 +7,6 @@ def test_tool_status_names_the_download_tools():
     body = server.tool_status()
     assert "yt_dlp" in body
     assert "ffmpeg" in body
-    assert "ffprobe" in body
     assert "js_runtime" in body
     assert str(server.PRESETS["mp4"]).replace("\\", "/").endswith("/clips")
     assert list(server.PRESETS) == ["mp4", "mp3"]
@@ -46,10 +45,10 @@ def test_missing_tools_are_named_for_the_window(monkeypatch):
     monkeypatch.setattr(
         server,
         "tool_status",
-        lambda: {"yt_dlp": True, "ffmpeg": False, "ffprobe": False, "js_runtime": False},
+        lambda: {"yt_dlp": True, "ffmpeg": False, "js_runtime": False},
     )
-    assert server.missing_tool_names() == ["ffmpeg", "ffprobe", "QuickJS"]
-    assert "ffmpeg, ffprobe, and QuickJS" in server.missing_tools_message()
+    assert server.missing_tool_names() == ["ffmpeg", "QuickJS"]
+    assert "ffmpeg and QuickJS" in server.missing_tools_message()
 
 
 def test_terminate_server_stops_download_first(monkeypatch):
@@ -82,13 +81,13 @@ def test_terminate_server_stops_download_first(monkeypatch):
 
 
 def test_jobs_reject_empty_list(monkeypatch):
-    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True, "js_runtime": True})
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "js_runtime": True})
     with pytest.raises(ValueError, match="at least one clip"):
         server.clips_from_payload([])
 
 
 def test_jobs_reject_reversed_in_and_out(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True, "js_runtime": True})
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "js_runtime": True})
     with pytest.raises(ValueError, match="before it starts"):
         server.clips_from_payload(
             [{
@@ -102,7 +101,7 @@ def test_jobs_reject_reversed_in_and_out(monkeypatch, tmp_path):
 
 
 def test_jobs_replace_stuck_busy(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True, "js_runtime": True})
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "js_runtime": True})
     monkeypatch.setattr(server, "run_job", lambda _job: None)
     with server.lock:
         server.busy = True
@@ -130,7 +129,7 @@ def test_jobs_replace_stuck_busy(monkeypatch, tmp_path):
 
 
 def test_jobs_reject_missing_ffmpeg(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": False, "ffprobe": True, "js_runtime": True})
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": False, "js_runtime": True})
     with pytest.raises(ValueError, match="ffmpeg"):
         server.clips_from_payload(
             [{
@@ -156,7 +155,7 @@ def test_exists_reports_present_file(tmp_path):
 
 
 def test_jobs_reject_duplicate_name(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True, "js_runtime": True})
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "js_runtime": True})
     (tmp_path / "taken.mp4").write_bytes(b"x")
     with pytest.raises(server.NameTaken, match="already in the folder"):
         server.clips_from_payload(
@@ -172,7 +171,7 @@ def test_jobs_reject_duplicate_name(monkeypatch, tmp_path):
 
 
 def test_jobs_reject_bad_url(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "ffprobe": True, "js_runtime": True})
+    monkeypatch.setattr(server, "tool_status", lambda: {"yt_dlp": True, "ffmpeg": True, "js_runtime": True})
     with pytest.raises(ValueError, match="https://"):
         server.clips_from_payload(
             [{"url": "not-a-link", "format": "mp4", "quality": "1080", "folder": str(tmp_path)}]

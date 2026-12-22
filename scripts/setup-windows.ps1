@@ -35,7 +35,7 @@ if ($User) {
     }
     & py -3 -m pip install -r (Join-Path $InstallDir "requirements.txt")
     if ($LASTEXITCODE -ne 0) { throw "Could not install Clipper's Python packages." }
-    foreach ($name in @("yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe", "qjs.exe")) {
+    foreach ($name in @("yt-dlp.exe", "ffmpeg.exe", "qjs.exe")) {
         $tool = Join-Path $InstallDir "tools\$name"
         if (-not (Test-Path $tool)) { throw "Clipper is missing $name." }
     }

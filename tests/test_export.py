@@ -1,20 +1,16 @@
-import json
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from media import ffmpeg_bin, ffmpeg_ok, probe
 
 import server
-
-
-def ffmpeg_ok() -> bool:
-    return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
 
 
 def run_ffmpeg(args: list[str]) -> None:
     result = subprocess.run(
         args,
+        check=False,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -28,7 +24,7 @@ def run_ffmpeg(args: list[str]) -> None:
 def make_source(path: Path, seconds: float = 2.0, height: int = 240, width: int = 320) -> Path:
     run_ffmpeg(
         [
-            "ffmpeg",
+            ffmpeg_bin(),
             "-y",
             "-hide_banner",
             "-loglevel",
@@ -55,29 +51,6 @@ def make_source(path: Path, seconds: float = 2.0, height: int = 240, width: int 
     return path
 
 
-def probe(path: Path) -> dict:
-    result = subprocess.run(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration,bit_rate:stream=codec_type,codec_name,height,sample_rate,bit_rate",
-            "-of",
-            "json",
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        **server.hidden_kwargs(),
-    )
-    if result.returncode != 0:
-        raise AssertionError(result.stderr or "ffprobe failed")
-    return json.loads(result.stdout or "{}")
-
-
 def export(tmp_path: Path, source: Path, kind: str, quality: str, name: str = "clip") -> Path:
     job = {"id": "export-test", "log": [], "used_paths": set()}
     clip = {
@@ -95,7 +68,7 @@ def export(tmp_path: Path, source: Path, kind: str, quality: str, name: str = "c
 @pytest.fixture
 def source(tmp_path):
     if not ffmpeg_ok():
-        pytest.skip("ffmpeg is not on PATH")
+        pytest.skip("ffmpeg is not available")
     return make_source(tmp_path / "source.mp4")
 
 

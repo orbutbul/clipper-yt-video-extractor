@@ -7,7 +7,7 @@
   "ffmpeg": {
     "version": "9.1",
     "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
-    "files": ["ffmpeg.exe", "ffprobe.exe"]
+    "files": ["ffmpeg.exe"]
   },
   "quickjs": {
     "version": "0.18.0",

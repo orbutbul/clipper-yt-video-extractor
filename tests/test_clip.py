@@ -250,6 +250,12 @@ def test_parse_ffmpeg_seconds():
     assert server.parse_ffmpeg_seconds("Saved clip.mp4") is None
 
 
+def test_parse_ffmpeg_duration():
+    assert server.parse_ffmpeg_duration("Duration: 00:00:12.34, start: 0.000000, bitrate: 128 kb/s") == 12.34
+    assert server.parse_ffmpeg_duration("Duration: 01:02:03.50, start: 0.000000, bitrate: 800 kb/s") == 3723.5
+    assert server.parse_ffmpeg_duration("Duration: N/A, bitrate: N/A") is None
+
+
 def test_clean_entry_applies_padding(tmp_path):
     clips = server.clean_entry(
         {
