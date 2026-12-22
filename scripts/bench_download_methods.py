@@ -254,13 +254,9 @@ def guessed_proto(lines: list[str]) -> str:
 def probe_seconds(path: Path) -> float | None:
     result = subprocess.run(
         [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "csv=p=0",
+            "ffmpeg",
+            "-hide_banner",
+            "-i",
             str(path),
         ],
         capture_output=True,
@@ -269,10 +265,12 @@ def probe_seconds(path: Path) -> float | None:
         errors="replace",
         **hidden_kwargs(),
     )
-    try:
-        return float((result.stdout or "").strip())
-    except ValueError:
+    text = (result.stderr or "") + "\n" + (result.stdout or "")
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
+    if not match:
         return None
+    hours, minutes, seconds = match.groups()
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
 
 def find_source(work: Path) -> Path | None:

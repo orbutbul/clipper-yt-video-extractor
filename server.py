@@ -466,7 +466,6 @@ active_process: subprocess.Popen | None = None
 TOOL_LABELS = (
     ("yt_dlp", "yt-dlp"),
     ("ffmpeg", "ffmpeg"),
-    ("ffprobe", "ffprobe"),
     ("js_runtime", "QuickJS"),
 )
 
@@ -475,7 +474,6 @@ def tool_status() -> dict:
     return {
         "yt_dlp": yt_dlp_available(),
         "ffmpeg": tool_file("ffmpeg") is not None,
-        "ffprobe": tool_file("ffprobe") is not None,
         "js_runtime": js_runtime_ready(),
     }
 
@@ -545,6 +543,7 @@ DOWNLOAD_PERCENT = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
 FFMPEG_TIME = re.compile(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
 FFMPEG_OUT_MS = re.compile(r"out_time_ms=(\d+)")
 FFMPEG_OUT_US = re.compile(r"out_time_us=(\d+)")
+FFMPEG_DURATION = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 NAME_CONFLICTS = frozenset({"ask", "stop", "number"})
 
 
@@ -1174,16 +1173,20 @@ def deliver_clip(written: Path, destination: Path, job: dict) -> Path:
     return destination
 
 
+def parse_ffmpeg_duration(text: str) -> float | None:
+    match = FFMPEG_DURATION.search(text or "")
+    if not match:
+        return None
+    hours, minutes, seconds = match.groups()
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
 def probe_seconds(path: Path) -> float | None:
     result = subprocess.run(
         [
-            tool_exe("ffprobe"),
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=nw=1:nk=1",
+            tool_exe("ffmpeg"),
+            "-hide_banner",
+            "-i",
             str(path),
         ],
         capture_output=True,
@@ -1192,10 +1195,7 @@ def probe_seconds(path: Path) -> float | None:
         errors="replace",
         **hidden_kwargs(),
     )
-    try:
-        return float((result.stdout or "").strip())
-    except ValueError:
-        return None
+    return parse_ffmpeg_duration((result.stderr or "") + "\n" + (result.stdout or ""))
 
 
 def duration_of(path: Path) -> str:

@@ -125,7 +125,7 @@ def test_agent_save_rejects_missing_tools(agent_api, monkeypatch):
     monkeypatch.setattr(
         agent.server,
         "missing_tools_message",
-        lambda: "Clipper is missing ffmpeg, ffprobe, and QuickJS. Reinstall Clipper, or put those tools in the tools folder.",
+        lambda: "Clipper is missing ffmpeg and QuickJS. Reinstall Clipper, or put those tools in the tools folder.",
     )
     status, body = post(f"{base}/save", save_body())
     assert status == 200
