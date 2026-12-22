@@ -1082,10 +1082,24 @@ def run_webview(server: ThreadingHTTPServer) -> bool:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     ui_window.events.closed += close
-    icon = ROOT / "clipper.ico"
-    webview.start(gui="edgechromium", icon=str(icon) if icon.is_file() else None)
+    icon = window_icon()
+    webview.start(icon=str(icon) if icon is not None else None)
     ui_window = None
     return True
+
+
+def window_icon() -> Path | None:
+    candidates = [ROOT / "clipper.ico"]
+    if sys.platform == "darwin":
+        candidates = [
+            ROOT / "ui" / "public" / "clipper-icon.png",
+            ROOT / "assets" / "clipper-scissors.png",
+            ROOT / "clipper.ico",
+        ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
 
 
 def run_window(server: ThreadingHTTPServer) -> None:
