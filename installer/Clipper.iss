@@ -35,6 +35,10 @@ Source: "..\host\*.cs"; DestDir: "{app}\host"; Flags: ignoreversion
 Source: "..\host\host.bat"; DestDir: "{app}\host"; Flags: ignoreversion
 Source: "..\scripts\build-native-host.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\setup-windows.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\uninstall.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\install.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\tool_snapshot.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\Uninstall Clipper.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\firefox\clipper.cfg"; DestDir: "{app}\firefox"; Flags: ignoreversion
 Source: "..\firefox\clipper-autoconfig.js"; DestDir: "{app}\firefox"; Flags: ignoreversion
 Source: "..\clips\.gitkeep"; DestDir: "{app}\clips"; Flags: ignoreversion
@@ -50,6 +54,15 @@ Name: "{autodesktop}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -Firefox"; StatusMsg: "Telling Firefox to load Clipper at startup..."; Flags: waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -User"; StatusMsg: "Finishing Clipper setup..."; Flags: waituntilterminated runasoriginaluser
+
+[UninstallDelete]
+Type: files; Name: "{commonpf}\Mozilla Firefox\clipper.cfg"
+Type: files; Name: "{commonpf}\Mozilla Firefox\defaults\pref\clipper-autoconfig.js"
+Type: files; Name: "{commonpf32}\Mozilla Firefox\clipper.cfg"
+Type: files; Name: "{commonpf32}\Mozilla Firefox\defaults\pref\clipper-autoconfig.js"
+
+[UninstallRun]
+Filename: "py.exe"; Parameters: "-3 ""{app}\scripts\uninstall.py"" --yes --from-setup"; Flags: waituntilterminated runasoriginaluser; RunOnceId: "ClipperUserCleanup"
 
 [Messages]
 FinishedLabel=Clipper is installed. Quit Firefox completely, then open it again. The add-on loads on its own from then on. Start Clipper from the desktop icon before you save a clip.

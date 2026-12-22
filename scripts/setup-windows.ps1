@@ -33,6 +33,8 @@ if ($User) {
     if (-not (Have-Command "py")) {
         throw "Python 3 was not found. Install it from python.org, then run this installer again."
     }
+    & py -3 (Join-Path $InstallDir "scripts\install.py") --snapshot-only
+    if ($LASTEXITCODE -ne 0) { throw "Could not record the tools already on this computer." }
     & py -3 -m pip install -r (Join-Path $InstallDir "requirements.txt")
     if ($LASTEXITCODE -ne 0) { throw "Could not install Clipper's Python packages." }
     foreach ($name in @("yt-dlp.exe", "ffmpeg.exe", "qjs.exe")) {
