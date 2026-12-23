@@ -1,6 +1,6 @@
 # How Clipper runs
 
-Firefox is only the messenger. `host/agent.py` is the program that must already be running. It listens on `127.0.0.1:8734`, keeps the queue, and shows the window. Each save starts `server.py --job` in the background. That process is the download. The window reads `host/job.json` for the log and the percent.
+Firefox is only the messenger. `host/agent.py` is the program that must already be running. It listens on `127.0.0.1:8734`, keeps the queue, and shows the window. Each save starts `server.py --job` in the background. A frozen standalone starts the same download with `Clipper.exe --job`. That process is the download. The window reads `host/job.json` for the log and the percent.
 
 `Open Clipper.bat` starts the agent on port 8734 and prints a startup error if Python, the window, or that port fails. The add-on Save button uses that port only. Closing the window shuts down port 8734. Saved clips are listed in `host/history.json`.
 

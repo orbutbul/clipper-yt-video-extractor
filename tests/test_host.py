@@ -74,6 +74,38 @@ def test_host_save_starts_job_script(monkeypatch, tmp_path):
     assert (tmp_path / f"job-{reply['id']}.json").exists()
 
 
+def test_frozen_host_save_starts_clipper_exe(monkeypatch, tmp_path):
+    host = load_host()
+    started = {}
+
+    def fake_popen(args, **kwargs):
+        started["args"] = list(args)
+        return None
+
+    monkeypatch.setattr(host, "frozen", lambda: True)
+    monkeypatch.setattr(host, "ROOT", tmp_path)
+    monkeypatch.setattr(host, "SHOW_DOWNLOAD_CONSOLE", False)
+    monkeypatch.setattr(host, "stop_download", lambda: None)
+    monkeypatch.setattr(host, "JOB_FILE", tmp_path / "job.json")
+    monkeypatch.setattr(host, "HOST_DIR", tmp_path)
+    monkeypatch.setattr(host.subprocess, "Popen", fake_popen)
+    reply = host.handle(
+        {
+            "action": "save",
+            "clip": {
+                "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                "format": "mp4",
+                "quality": "480",
+                "folder": str(tmp_path),
+                "parts": [{"name": "zoo", "start": "0:00", "end": "+2"}],
+            },
+        }
+    )
+    assert reply["ok"] is True
+    assert started["args"][0].endswith("Clipper.exe")
+    assert started["args"][1] == "--job"
+
+
 def test_host_save_can_show_a_console(monkeypatch, tmp_path):
     new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
     if not new_console:

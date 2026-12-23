@@ -17,7 +17,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-ROOT = Path(__file__).resolve().parent
+from clipper_paths import app_root
+
+ROOT = app_root()
 DOWNLOADS = Path.home() / "Downloads"
 CLIP_DIR = ROOT / "clips"
 PRESETS = {
@@ -121,6 +123,10 @@ def yt_dlp_bin() -> list[str]:
     bundled = tool_file("yt-dlp")
     if bundled is not None:
         return [str(bundled)]
+    from clipper_paths import frozen
+
+    if frozen():
+        return ["yt-dlp"]
     return [sys.executable, "-u", "-m", "yt_dlp"]
 
 
@@ -823,7 +829,7 @@ def listed_processes() -> list[dict]:
         return []
     script = (
         "Get-CimInstance Win32_Process | "
-        "Where-Object { $_.Name -match '^(ffmpeg|python|pythonw)\\.exe$' } | "
+        "Where-Object { $_.Name -match '^(ffmpeg|python|pythonw|Clipper)\\.exe$' } | "
         "Select-Object ProcessId, Name, CommandLine | ConvertTo-Json -Compress"
     )
     try:

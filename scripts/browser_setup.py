@@ -9,8 +9,12 @@ import sys
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
-ROOT = SCRIPTS.parent
-HOST_DIR = ROOT / "host"
+if str(SCRIPTS.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS.parent))
+from clipper_paths import app_root, frozen, host_dir
+
+ROOT = app_root()
+HOST_DIR = host_dir()
 HOST_NAME = "com.clipper.host"
 FIREFOX_ADDON_ID = "clipper@localhost"
 CHROME_EXTENSION_ID = "kgekmmpoccjojaimikdjbamifdgdjfph"
@@ -58,6 +62,10 @@ def chosen_browser() -> str:
 
 
 def host_launcher() -> Path:
+    if frozen():
+        if os.name == "nt":
+            return ROOT / "clipper-host.exe"
+        return ROOT / "clipper-host"
     if os.name == "nt":
         exe = HOST_DIR / "clipper-host.exe"
         if exe.is_file():

@@ -19,8 +19,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
-ROOT = Path(__file__).resolve().parent.parent
-HOST_DIR = Path(__file__).resolve().parent
+if str(Path(__file__).resolve().parent.parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from clipper_paths import app_root, frozen, host_dir, ui_dist
+
+ROOT = app_root()
+HOST_DIR = host_dir()
 ADDRESS = ("127.0.0.1", 8734)
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -28,7 +32,7 @@ if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 import browser_setup
 import server
-UI_DIST = ROOT / "ui" / "dist"
+UI_DIST = ui_dist()
 UI_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -42,6 +46,7 @@ UI_TYPES = {
 }
 _phase = {"id": "", "since": 0.0}
 ui_window = None
+_download_log = None
 _pick_lock = threading.Lock()
 # The download runs behind the window. Set this True to show its console again.
 SHOW_DOWNLOAD_WINDOW = False
@@ -436,7 +441,10 @@ def queue_labels() -> list[str]:
 def launch_console(request_path: Path) -> subprocess.Popen | None:
     exe = Path(sys.executable)
     python = exe if exe.name.lower() != "pythonw.exe" else exe.with_name("python.exe")
-    command = [str(python if python.exists() else exe), "-u", str(ROOT / "server.py"), "--job", str(request_path)]
+    if frozen():
+        command = [str(exe), "--job", str(request_path)]
+    else:
+        command = [str(python if python.exists() else exe), "-u", str(ROOT / "server.py"), "--job", str(request_path)]
     popen_kwargs: dict = {
         "cwd": str(ROOT),
         "close_fds": True,
@@ -452,6 +460,12 @@ def launch_console(request_path: Path) -> subprocess.Popen | None:
         popen_kwargs["creationflags"] = flags
     else:
         popen_kwargs["start_new_session"] = True
+    if frozen():
+        global _download_log
+        HOST_DIR.mkdir(parents=True, exist_ok=True)
+        _download_log = open(HOST_DIR / "server.log", "a", encoding="utf-8")
+        popen_kwargs["stdout"] = _download_log
+        popen_kwargs["stderr"] = _download_log
     proc = subprocess.Popen(command, **popen_kwargs)
     global active_download
     active_download = proc
@@ -1170,5 +1184,20 @@ def main() -> None:
     run_window(httpd)
 
 
+def run_pick_folder() -> None:
+    initial = sys.argv[2] if len(sys.argv) > 2 else ""
+    dest = Path(sys.argv[3]) if len(sys.argv) > 3 else HOST_DIR / "browse-result.txt"
+    spec = importlib.util.spec_from_file_location("clipper_pick_folder", HOST_DIR / "pick_folder.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    dest.write_text(module.pick(initial), encoding="utf-8")
+
+
 if __name__ == "__main__":
-    main()
+    if "--job" in sys.argv:
+        server.main()
+    elif len(sys.argv) > 1 and sys.argv[1] == "--pick-folder":
+        run_pick_folder()
+    else:
+        main()

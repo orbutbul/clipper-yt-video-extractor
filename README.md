@@ -35,6 +35,16 @@ That records which shared tools are already on this computer, then installs Clip
 
 A source checkout can use ffmpeg and a JavaScript runtime from `PATH`. The Windows installer ships private copies of yt-dlp, ffmpeg, and QuickJS.
 
+## Package a download
+
+```powershell
+.\Package Clipper.bat
+```
+
+That builds the window and writes `dist\ClipperStandalone` plus `dist\Clipper-standalone.zip`. The folder contains `Clipper.exe`, the extension, the window, and private copies of yt-dlp, ffmpeg, and QuickJS. The person who downloads it does not install Python. Pass `--portable-only` if you want the older Python folder instead.
+
+To try that package without the source checkout, close any running Clipper window and run `.\Test Clipper Isolated.bat`. That copies the standalone folder to `%TEMP%\ClipperIsolatedTest`, removes Python and this repo from `PATH`, and starts only the copied `Clipper.exe`.
+
 ## Install on Windows
 
 Rebuild the installer after a Clipper change:

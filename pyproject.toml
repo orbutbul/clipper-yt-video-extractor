@@ -26,7 +26,7 @@ dev = [
 Homepage = "https://github.com/orbutbul/clipper-yt-video-extractor"
 
 [tool.setuptools]
-py-modules = ["server"]
+py-modules = ["server", "clipper_paths"]
 
 [tool.ruff]
 line-length = 100

@@ -12,8 +12,12 @@ import time
 import uuid
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-HOST_DIR = Path(__file__).resolve().parent
+if str(Path(__file__).resolve().parent.parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from clipper_paths import app_root, frozen, host_dir
+
+ROOT = app_root()
+HOST_DIR = host_dir()
 JOB_FILE = HOST_DIR / "job.json"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -82,7 +86,7 @@ def helper_pids() -> list[int]:
     if os.name == "nt":
         script = (
             "Get-CimInstance Win32_Process | "
-            "Where-Object { $_.Name -match '^(ffmpeg|yt-dlp|python|pythonw)\\.exe$' } | "
+            "Where-Object { $_.Name -match '^(ffmpeg|yt-dlp|python|pythonw|Clipper)\\.exe$' } | "
             "Select-Object ProcessId, Name, CommandLine | ConvertTo-Json -Compress"
         )
         try:
@@ -141,8 +145,11 @@ def helper_pids() -> list[int]:
             continue
         if "host.py" in cmd or "host-launcher" in cmd or "clipper-host" in cmd:
             continue
+        if "clipper.exe" in cmd and "--job" not in cmd:
+            continue
         if (
             "server.py" in cmd
+            or "--job" in cmd
             or "yt_dlp" in cmd
             or "yt-dlp" in cmd
             or "ffmpeg" in cmd
@@ -204,13 +211,41 @@ def start_job(clips: list) -> dict:
     pythonw = exe.with_name("pythonw.exe")
     console_python = exe if exe.name.lower() != "pythonw.exe" else exe.with_name("python.exe")
     new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    job_command = (
+        [str(ROOT / "Clipper.exe"), "--job", str(request_path)]
+        if frozen()
+        else [str(exe), str(ROOT / "server.py"), "--job", str(request_path)]
+    )
     if os.name != "nt":
         log_path = HOST_DIR / "server.log"
         log = open(log_path, "a", encoding="utf-8")
         subprocess.Popen(
-            [str(exe), str(ROOT / "server.py"), "--job", str(request_path)],
+            job_command,
             cwd=str(ROOT),
             start_new_session=True,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+        )
+        return {"ok": True, "id": job_id}
+    if frozen():
+        command = [str(ROOT / "Clipper.exe"), "--job", str(request_path)]
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW
+        flags |= getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+        if SHOW_DOWNLOAD_CONSOLE and new_console:
+            command.append("--console")
+            flags = (
+                getattr(subprocess, "DETACHED_PROCESS", 0)
+                | subprocess.CREATE_NEW_PROCESS_GROUP
+                | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+            )
+        log_path = HOST_DIR / "server.log"
+        log = open(log_path, "a", encoding="utf-8")
+        subprocess.Popen(
+            command,
+            cwd=str(ROOT),
+            creationflags=flags,
             close_fds=True,
             stdin=subprocess.DEVNULL,
             stdout=log,
@@ -304,8 +339,13 @@ def pick_folder(initial: str) -> str:
     else:
         popen_kwargs["start_new_session"] = True
     try:
+        picker = (
+            [str(ROOT / "Clipper.exe"), "--pick-folder", str(start), str(result_path)]
+            if frozen()
+            else [launcher, str(HOST_DIR / "pick_folder.py"), str(start), str(result_path)]
+        )
         proc = subprocess.Popen(
-            [launcher, str(HOST_DIR / "pick_folder.py"), str(start), str(result_path)],
+            picker,
             **popen_kwargs,
         )
         deadline = time.time() + 300
