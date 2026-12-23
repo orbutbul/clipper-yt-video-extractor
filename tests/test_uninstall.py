@@ -35,6 +35,7 @@ def write_clipper_tree(root: Path) -> None:
     (root / "clips" / "saved.mp4").write_bytes(b"clip")
     (root / "host" / "history.json").write_text("[]\n", encoding="utf-8")
     (root / "host" / "firefox.json").write_text("{}\n", encoding="utf-8")
+    (root / "host" / "host.bat").write_text("@echo off\n", encoding="utf-8")
     (root / "tools").mkdir()
     (root / "tools" / "ffmpeg.exe").write_bytes(b"ffmpeg")
     (root / "ui" / "node_modules").mkdir(parents=True)
@@ -124,7 +125,8 @@ def test_generated_cleanup_keeps_source_files(tmp_path):
     assert tmp_path / "host" / "history.json" in generated
     assert tmp_path / "server.py" not in generated
     assert tmp_path / "README.md" not in generated
-    assert tmp_path / "host" / "firefox.json" not in generated
+    assert tmp_path / "host" / "firefox.json" in generated
+    assert tmp_path / "host" / "host.bat" in generated
     assert tmp_path / "clips" / "saved.mp4" not in generated
 
 

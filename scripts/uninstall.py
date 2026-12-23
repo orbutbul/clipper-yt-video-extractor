@@ -67,6 +67,10 @@ GENERATED_DIRS = (
 GENERATED_FILES = (
     "host/clipper-host.exe",
     "host/chrome.json",
+    "host/firefox.json",
+    "host/edge.json",
+    "host/brave.json",
+    "host/host.bat",
     "host/server.log",
     "host/jobs.log",
     "host/clipper.log",

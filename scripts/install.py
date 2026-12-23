@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -53,6 +54,11 @@ def main(argv: list[str] | None = None) -> int:
             print("Firefox was not found.")
     except (OSError, ValueError, ImportError) as error:
         print(f"Could not look up this computer's browser: {error}")
+    if os.name == "nt":
+        import browser_setup
+
+        helper = browser_setup.write_host_bat(browser_setup.console_python())
+        print(f"Wrote the browser helper launcher to {helper}")
     if args.snapshot_only:
         return 0
     status = install_packages()

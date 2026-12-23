@@ -19,5 +19,6 @@ py -3 -m pytest -q
 ruff check .
 ```
 
-Do not commit `_work/`, logs, `host/history.json`, compiled `*.exe` helpers, or Firefox profile
-folders. Rebuild helpers with `scripts/build-native-host.ps1`.
+Do not commit `_work/`, logs, `host/history.json`, `host/firefox.json`, `host/host.bat`,
+compiled `*.exe` helpers, or Firefox profile folders. Rebuild helpers with
+`scripts/build-native-host.ps1`.

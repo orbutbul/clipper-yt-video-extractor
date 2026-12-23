@@ -32,7 +32,6 @@ Source: "..\clipper.ico"; DestDir: "{app}"
 Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: recursesubdirs ignoreversion
 Source: "..\host\*.py"; DestDir: "{app}\host"; Flags: ignoreversion
 Source: "..\host\*.cs"; DestDir: "{app}\host"; Flags: ignoreversion
-Source: "..\host\host.bat"; DestDir: "{app}\host"; Flags: ignoreversion
 Source: "..\scripts\build-native-host.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\setup-windows.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\uninstall.py"; DestDir: "{app}\scripts"; Flags: ignoreversion

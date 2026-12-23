@@ -54,7 +54,7 @@ const CLIPPER_DEFAULT_FOLDER = "../clips/";
 
 function clipIsDefaultFolder(value) {
   const folder = String(value || "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  return !folder || folder === "../clips" || folder === "c:/users/or/downloads/clips";
+  return !folder || folder === "../clips";
 }
 
 function clipSaveFolder(value) {

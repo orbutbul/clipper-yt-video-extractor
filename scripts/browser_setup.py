@@ -61,6 +61,44 @@ def chosen_browser() -> str:
     return "firefox"
 
 
+def console_python() -> str:
+    exe = Path(sys.executable or "")
+    if exe.name.lower() == "pythonw.exe":
+        sibling = exe.with_name("python.exe")
+        if sibling.is_file():
+            return str(sibling)
+    if exe.is_file():
+        return str(exe)
+    return "python"
+
+
+def host_bat_text(python: str | None = None) -> str:
+    if python:
+        return f'@echo off\n"{python}" -u "%~dp0host.py"\n'
+    return (
+        "@echo off\n"
+        "where py >nul 2>&1\n"
+        "if %errorlevel%==0 (\n"
+        '  py -3 -u "%~dp0host.py"\n'
+        "  exit /b %errorlevel%\n"
+        ")\n"
+        "where python >nul 2>&1\n"
+        "if %errorlevel%==0 (\n"
+        '  python -u "%~dp0host.py"\n'
+        "  exit /b %errorlevel%\n"
+        ")\n"
+        "exit /b 1\n"
+    )
+
+
+def write_host_bat(python: str | None = None, host_directory: Path | None = None) -> Path:
+    folder = host_directory or HOST_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "host.bat"
+    path.write_text(host_bat_text(python), encoding="utf-8", newline="\r\n")
+    return path
+
+
 def host_launcher() -> Path:
     if frozen():
         if os.name == "nt":
@@ -94,6 +132,8 @@ def ensure_host_launcher() -> Path:
             creationflags=NO_WINDOW,
         )
         launcher = host_launcher()
+        if not launcher.is_file():
+            launcher = write_host_bat(console_python())
     if not launcher.is_file():
         raise FileNotFoundError(f"Clipper's browser helper is missing: {launcher}")
     return launcher
@@ -211,3 +251,10 @@ def choose_browser(browser: str) -> dict:
     state = browser_state()
     state.update({"ok": True, "manifest": str(manifest)})
     return state
+
+
+if __name__ == "__main__":
+    if "--write-host-bat" in sys.argv:
+        print(write_host_bat(console_python() if os.name == "nt" else None))
+    else:
+        raise SystemExit("Pass --write-host-bat to write host/host.bat for this computer.")

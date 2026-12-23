@@ -103,7 +103,6 @@ def test_download_mode_labels():
 def test_blank_folder_stays_blank():
     assert eval_js('clipSaveFolder("")') == ""
     assert eval_js('clipSaveFolder("   ")') == ""
-    assert eval_js('clipSaveFolder("C:\\\\Users\\\\Or\\\\Downloads\\\\Clips")') == ""
     assert eval_js('clipSaveFolder("../clips/")') == ""
     assert eval_js('clipSaveFolder("D:\\\\Clips")') == "D:\\Clips"
     assert eval_js('clipDisplayFolder("")') == "../clips/"

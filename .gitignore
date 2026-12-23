@@ -22,6 +22,10 @@ host/history.json
 host/install-ok.txt
 host/ff-*/
 host/chrome.json
+host/firefox.json
+host/edge.json
+host/brave.json
+host/host.bat
 
 _work/
 clips/*

@@ -16,6 +16,11 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+import browser_setup
+
 DIST = ROOT / "dist"
 PORTABLE = DIST / "Clipper"
 PORTABLE_ZIP = DIST / "Clipper-portable.zip"
@@ -46,7 +51,6 @@ HOST_FILES = [
     "host.py",
     "pick_folder.py",
     "open_console.py",
-    "host.bat",
     "host-launcher.cs",
     "hidden-run.cs",
     "clipper-host",
@@ -127,6 +131,7 @@ def assemble_portable() -> Path:
         copy_tree(ROOT / name, PORTABLE / name)
     for name in HOST_FILES:
         copy_file(ROOT / "host" / name, PORTABLE / "host" / name)
+    browser_setup.write_host_bat(host_directory=PORTABLE / "host")
     for name in SCRIPT_FILES:
         copy_file(ROOT / "scripts" / name, PORTABLE / "scripts" / name)
     clips = PORTABLE / "clips"
@@ -242,6 +247,7 @@ def assemble_standalone() -> Path:
         if name.endswith(".exe"):
             continue
         copy_file(ROOT / "host" / name, STANDALONE / "host" / name)
+    browser_setup.write_host_bat(host_directory=STANDALONE / "host")
     for name in SCRIPT_FILES:
         copy_file(ROOT / "scripts" / name, STANDALONE / "scripts" / name)
     (STANDALONE / "clips").mkdir(exist_ok=True)

@@ -1,7 +1,0 @@
-{
-  "name": "com.clipper.host",
-  "description": "Starts Clipper when the extension saves or chooses a folder",
-  "path": "C:\\Users\\Or\\Downloads\\clipper yt video extractor\\host\\clipper-host.exe",
-  "type": "stdio",
-  "allowed_extensions": ["clipper@localhost"]
-}
