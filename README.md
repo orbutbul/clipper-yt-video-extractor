@@ -45,7 +45,7 @@ Rebuild the installer after a Clipper change:
 
 That script builds the window, downloads the pinned tools listed in `installer\tools.json` when they are missing, and writes `dist\ClipperSetup.exe`. Re-run it whenever Clipper changes. After you bump a tool version in `installer\tools.json`, re-run it with `-RefreshTools`.
 
-`dist\ClipperSetup.exe` copies Clipper onto this PC, including the private download tools. It also tells Firefox to load the add-on every time Firefox starts, so it is still there after you close the browser. Quit Firefox completely once after installing, then open it again. Start Clipper from the desktop icon before you save.
+`dist\ClipperSetup.exe` copies Clipper onto this PC, including the private download tools. After a signed Clipper add-on is installed, it stays in Firefox across restarts. Start Clipper from the desktop icon before you save.
 
 Python 3.11 or newer has to be installed first. The installer uses the `py` launcher. The build machine also needs Node.js, because that is what builds the window.
 
@@ -65,7 +65,7 @@ cd ..
 
 That opens the Clipper window. Leave it open while you save. Closing the window stops the program that receives saves.
 
-Load `extension/manifest.json` from `about:debugging` as a temporary add-on. After a change to the add-on, reload it there and refresh the YouTube tab.
+Load `extension/manifest.json` from `about:debugging` as a temporary add-on while developing. After a change to the add-on, reload it there and refresh the YouTube tab. A signed add-on from Mozilla is what keeps Clipper installed after Firefox restarts.
 
 The popup can leave the folder blank. A blank folder means the `clips` folder next to `server.py`. Typing a folder, or picking one in the Clipper window, is where the finished file is moved.
 
@@ -167,12 +167,12 @@ By default this deletes the Clipper folder you ran it from. Pass `--keep-repo` i
 
 If Clipper was installed with `ClipperSetup.exe`, use Windows Settings → Apps → Clipper → Uninstall, or run `Uninstall Clipper.bat` from the install folder. That path removes the installed copy under Program Files. It does not delete a separate source checkout.
 
-Windows may ask for permission to remove Clipper's Firefox startup files from the Firefox install folder. Allow that prompt. If those files stay behind, Firefox can fail to start.
+If an older Clipper install left Firefox startup files behind, Windows may ask for permission to remove them. Allow that prompt. If those files stay behind, Firefox can fail to start.
 
 ### What uninstall removes
 
 - The running Clipper window and download processes
-- Firefox startup files Clipper added: `clipper.cfg` and `clipper-autoconfig.js`
+- Leftover Firefox startup files from older Clipper installs: `clipper.cfg` and `clipper-autoconfig.js`
 - Native-host registration for Firefox, and for Chrome or Edge if that helper was registered
 - Desktop and Start menu shortcuts
 - Clipper's app-data folder, including the local token and any yt-dlp copy Clipper updated for itself
@@ -216,10 +216,9 @@ On macOS, use `python3 scripts/uninstall.py` with the same flags.
 
 ### After uninstall
 
-1. Quit Firefox completely, then open it again. The Clipper add-on is loaded at startup, so it stays until Firefox restarts.
-2. If the Clipper button is still on the toolbar after that restart, open `about:addons` and remove Clipper if it is listed.
-3. If you used Chrome or Edge, remove the unpacked Clipper add-on from `chrome://extensions` or `edge://extensions`.
-4. If Windows asked for permission and the Firefox startup files are still there, run `Uninstall Clipper.bat` again as administrator, or delete `clipper.cfg` and `defaults\pref\clipper-autoconfig.js` from the Firefox install folder.
+1. Open `about:addons` and remove Clipper if it is listed.
+2. If you used Chrome or Edge, remove the unpacked Clipper add-on from `chrome://extensions` or `edge://extensions`.
+3. If an older install left Firefox startup files behind and Windows asked for permission, run `Uninstall Clipper.bat` again as administrator, or delete `clipper.cfg` and `defaults\pref\clipper-autoconfig.js` from the Firefox install folder.
 
 ## License
 

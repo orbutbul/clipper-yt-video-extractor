@@ -14,4 +14,4 @@ Saves can be mp4 or mp3. Auto mode uses an HLS section download for a short clip
 
 After an extension change: reload the add-on in `about:debugging`, then refresh the YouTube tab. A change to `agent.py` or `server.py` needs the window restarted. `server.py` is started fresh for each save.
 
-To take Clipper off this computer, run `Uninstall Clipper.bat` or `python3 scripts/uninstall.py`. That undoes the Firefox startup files and native-host registration, deletes clips saved in the repo, and deletes the Clipper folder. Clips saved outside the repo stay. Shared tools stay if they were already installed, unless a `--remove` flag is set.
+To take Clipper off this computer, run `Uninstall Clipper.bat` or `python3 scripts/uninstall.py`. That undoes native-host registration, removes leftover Firefox startup files from older installs, deletes clips saved in the repo, and deletes the Clipper folder. Clips saved outside the repo stay. Shared tools stay if they were already installed, unless a `--remove` flag is set.

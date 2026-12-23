@@ -16,16 +16,9 @@ if ($Firefox) {
     $firefox = Join-Path ${env:ProgramFiles} "Mozilla Firefox"
     $firefoxExe = Join-Path $firefox "firefox.exe"
     if (-not (Test-Path $firefoxExe)) {
-        Write-Warning "Firefox was not found in $firefox. The add-on was not registered."
+        Write-Warning "Firefox was not found in $firefox. Install the signed Clipper add-on after Firefox is installed."
     } else {
-    $root = $InstallDir.TrimEnd('\').Replace('\', '\\')
-    $template = Get-Content -Raw (Join-Path $InstallDir "firefox\clipper.cfg")
-    $cfg = $template.Replace("__CLIPPER_ROOT__", $root)
-    $prefDir = Join-Path $firefox "defaults\pref"
-    New-Item -ItemType Directory -Path $prefDir -Force | Out-Null
-    Copy-Item -Force (Join-Path $InstallDir "firefox\clipper-autoconfig.js") (Join-Path $prefDir "clipper-autoconfig.js")
-    Set-Content -Path (Join-Path $firefox "clipper.cfg") -Value $cfg -Encoding ASCII
-    Write-Output "Firefox will load Clipper the next time it starts."
+        Write-Output "Install the signed Clipper add-on in Firefox. A signed add-on stays installed after Firefox restarts."
     }
 }
 

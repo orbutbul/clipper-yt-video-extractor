@@ -39,8 +39,6 @@ Source: "..\scripts\uninstall.py"; DestDir: "{app}\scripts"; Flags: ignoreversio
 Source: "..\scripts\install.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\tool_snapshot.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\Uninstall Clipper.bat"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\firefox\clipper.cfg"; DestDir: "{app}\firefox"; Flags: ignoreversion
-Source: "..\firefox\clipper-autoconfig.js"; DestDir: "{app}\firefox"; Flags: ignoreversion
 Source: "..\clips\.gitkeep"; DestDir: "{app}\clips"; Flags: ignoreversion
 Source: "..\ui\dist\*"; DestDir: "{app}\ui\dist"; Flags: recursesubdirs ignoreversion
 Source: "..\tools\yt-dlp.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
@@ -52,17 +50,11 @@ Name: "{group}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "{app}"
 Name: "{autodesktop}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "{app}"; IconFilename: "{app}\clipper.ico"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -Firefox"; StatusMsg: "Telling Firefox to load Clipper at startup..."; Flags: waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -Firefox"; StatusMsg: "Checking for Firefox..."; Flags: waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -User"; StatusMsg: "Finishing Clipper setup..."; Flags: waituntilterminated runasoriginaluser
-
-[UninstallDelete]
-Type: files; Name: "{commonpf}\Mozilla Firefox\clipper.cfg"
-Type: files; Name: "{commonpf}\Mozilla Firefox\defaults\pref\clipper-autoconfig.js"
-Type: files; Name: "{commonpf32}\Mozilla Firefox\clipper.cfg"
-Type: files; Name: "{commonpf32}\Mozilla Firefox\defaults\pref\clipper-autoconfig.js"
 
 [UninstallRun]
 Filename: "py.exe"; Parameters: "-3 ""{app}\scripts\uninstall.py"" --yes --from-setup"; Flags: waituntilterminated runasoriginaluser; RunOnceId: "ClipperUserCleanup"
 
 [Messages]
-FinishedLabel=Clipper is installed. Quit Firefox completely, then open it again. The add-on loads on its own from then on. Start Clipper from the desktop icon before you save a clip.
+FinishedLabel=Clipper is installed. Install the signed Clipper add-on in Firefox, then start Clipper from the desktop icon before you save a clip.
