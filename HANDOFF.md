@@ -2,7 +2,7 @@
 
 Firefox is only the messenger. `host/agent.py` is the program that must already be running. It listens on `127.0.0.1:8734`, keeps the queue, and shows the window. Each save starts `server.py --job` in the background. That process is the download. The window reads `host/job.json` for the log and the percent.
 
-`Open Clipper.bat` starts the agent on port 8734. The add-on Save button uses that port only. Closing the window shuts down port 8734.
+`Open Clipper.bat` starts the agent on port 8734 and prints a startup error if Python, the window, or that port fails. The add-on Save button uses that port only. Closing the window shuts down port 8734. Saved clips are listed in `host/history.json`.
 
 The agent writes a token for this user when it starts. The add-on reads it through `com.clipper.host` and sends `X-Clipper-Token` with every request except `/health`. Requests without that token, from a website `Origin`, or that are not JSON are refused. The Clipper window gets the same token as an HttpOnly cookie. `/window/open` only opens folders and files Clipper already knows.
 

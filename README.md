@@ -63,7 +63,7 @@ cd ..
 .\Open Clipper.bat
 ```
 
-That opens the Clipper window. Leave it open while you save. Closing the window stops the program that receives saves.
+That opens the Clipper window. Leave it open while you save. Closing the window stops the program that receives saves. If Clipper cannot start, `Open Clipper.bat` keeps the error on screen.
 
 Load `extension/manifest.json` from `about:debugging` as a temporary add-on while developing. After a change to the add-on, reload it there and refresh the YouTube tab. A signed add-on from Mozilla is what keeps Clipper installed after Firefox restarts.
 

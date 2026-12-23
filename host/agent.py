@@ -243,15 +243,27 @@ def marks_text(start: str, end: str) -> str:
     return start or end or ""
 
 
+def ensure_history_file() -> Path:
+    HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if not HISTORY_FILE.is_file():
+        HISTORY_FILE.write_text("[]\n", encoding="utf-8")
+    return HISTORY_FILE
+
+
 def load_history() -> list[dict]:
     global history
     if history is not None:
         return history
     try:
+        ensure_history_file()
         loaded = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
         history = loaded if isinstance(loaded, list) else []
     except (OSError, json.JSONDecodeError):
         history = []
+        try:
+            ensure_history_file()
+        except OSError:
+            pass
     return history
 
 
@@ -259,9 +271,10 @@ def save_history() -> None:
     if history is None:
         return
     try:
-        HISTORY_FILE.write_text(json.dumps(history[:40]), encoding="utf-8")
-    except OSError:
-        pass
+        HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        HISTORY_FILE.write_text(json.dumps(history[:40], indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        print(f"Clipper could not write {HISTORY_FILE}: {error}", file=sys.stderr)
 
 
 def set_part_name(item: dict, name: str) -> None:
@@ -1132,7 +1145,12 @@ def running() -> bool:
 
 def main() -> None:
     if running():
+        print("Clipper is already running.")
         return
+    try:
+        ensure_history_file()
+    except OSError as error:
+        raise SystemExit(f"Clipper could not create {HISTORY_FILE}: {error}") from error
     start_api_token()
     httpd = ThreadingHTTPServer(ADDRESS, Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()

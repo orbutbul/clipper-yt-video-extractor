@@ -266,6 +266,22 @@ def test_agent_unknown_path(agent_api):
     assert body["ok"] is False
 
 
+def test_history_file_is_created_when_missing(tmp_path, monkeypatch):
+    agent = load_agent("clipper_agent_history")
+    history_file = tmp_path / "history.json"
+    monkeypatch.setattr(agent, "HISTORY_FILE", history_file)
+    monkeypatch.setattr(agent, "history", None)
+
+    loaded = agent.load_history()
+
+    assert loaded == []
+    assert history_file.is_file()
+    assert json.loads(history_file.read_text(encoding="utf-8")) == []
+    agent.history = [{"id": "saved1", "name": "zoo"}]
+    agent.save_history()
+    assert json.loads(history_file.read_text(encoding="utf-8"))[0]["name"] == "zoo"
+
+
 def test_window_state_shows_history(agent_api):
     agent, base = agent_api
     agent.history = [
