@@ -36,6 +36,18 @@ export async function pickFolder(itemId: string, start: string): Promise<void> {
   });
 }
 
+export async function chooseBrowser(browser: string): Promise<void> {
+  if (window.pywebview?.api?.choose_browser) {
+    await window.pywebview.api.choose_browser(browser);
+    return;
+  }
+  await fetch("/window/browser", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ browser }),
+  });
+}
+
 export async function updateYtDlp(): Promise<void> {
   if (window.pywebview?.api?.update_ytdlp) {
     await window.pywebview.api.update_ytdlp();

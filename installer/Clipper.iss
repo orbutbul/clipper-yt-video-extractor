@@ -39,6 +39,7 @@ Source: "..\scripts\uninstall.py"; DestDir: "{app}\scripts"; Flags: ignoreversio
 Source: "..\scripts\install.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\tool_snapshot.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\find_browser.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\browser_setup.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\Uninstall Clipper.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\clips\.gitkeep"; DestDir: "{app}\clips"; Flags: ignoreversion
 Source: "..\ui\dist\*"; DestDir: "{app}\ui\dist"; Flags: recursesubdirs ignoreversion

@@ -26,6 +26,23 @@ export type ToolState = {
   js_runtime: boolean;
 };
 
+export type BrowserChoice = {
+  id: string;
+  name: string;
+  installed: boolean;
+  path: string;
+  supported: boolean;
+};
+
+export type BrowserState = {
+  chosen: string;
+  default?: { name?: string; path?: string };
+  browsers: BrowserChoice[];
+  hint: string;
+  path?: string;
+  extension?: string;
+};
+
 export type WindowState = {
   ok: boolean;
   status: string;
@@ -38,4 +55,5 @@ export type WindowState = {
   ytdlp?: YtDlpState;
   tools?: ToolState;
   tools_error?: string;
+  browser?: BrowserState;
 };

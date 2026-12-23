@@ -24,6 +24,9 @@ HOST_DIR = Path(__file__).resolve().parent
 ADDRESS = ("127.0.0.1", 8734)
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+import browser_setup
 import server
 UI_DIST = ROOT / "ui" / "dist"
 UI_TYPES = {
@@ -855,6 +858,7 @@ class Handler(BaseHTTPRequestHandler):
             "/window/pick",
             "/window/open",
             "/window/ytdlp-update",
+            "/window/browser",
         }:
             self.send_json(404, {"ok": False, "error": "Unknown request."})
             return
@@ -895,6 +899,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"ok": True})
                 return
             self.refuse(403, "Clipper can open only its own clips.")
+            return
+        if route == "/window/browser":
+            message = self.read_json() or {}
+            self.send_json(200, browser_setup.choose_browser(str(message.get("browser") or "")))
             return
         self.send_json(200, {"ok": True, "ytdlp": server.start_yt_dlp_update()})
 
@@ -1007,6 +1015,7 @@ def window_state() -> dict:
         "ytdlp": server.ytdlp_status(),
         "tools": server.tool_status(),
         "tools_error": server.missing_tools_message(),
+        "browser": browser_setup.browser_state(),
     }
 
 
@@ -1080,6 +1089,9 @@ class WindowApi:
 
     def update_ytdlp(self) -> dict:
         return server.start_yt_dlp_update()
+
+    def choose_browser(self, browser: str) -> dict:
+        return browser_setup.choose_browser(str(browser or ""))
 
 
 def run_webview(server: ThreadingHTTPServer) -> bool:

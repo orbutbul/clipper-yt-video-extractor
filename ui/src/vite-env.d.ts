@@ -5,6 +5,7 @@ interface ClipperApi {
   open_path: (path: string) => Promise<void>;
   rename: (itemId: string, name: string) => Promise<boolean>;
   update_ytdlp?: () => Promise<unknown>;
+  choose_browser?: (browser: string) => Promise<unknown>;
 }
 
 interface Window {

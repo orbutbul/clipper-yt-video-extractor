@@ -282,6 +282,27 @@ def test_history_file_is_created_when_missing(tmp_path, monkeypatch):
     assert json.loads(history_file.read_text(encoding="utf-8"))[0]["name"] == "zoo"
 
 
+def test_window_state_includes_browser_choices(agent_api):
+    _agent, base = agent_api
+    status, body = get(f"{base}/window")
+    assert status == 200
+    assert body["browser"]["chosen"]
+    assert isinstance(body["browser"]["browsers"], list)
+
+
+def test_window_can_choose_a_browser(agent_api, monkeypatch):
+    agent, base = agent_api
+    monkeypatch.setattr(
+        agent.browser_setup,
+        "choose_browser",
+        lambda browser: {"ok": True, "chosen": browser, "hint": "ready", "browsers": []},
+    )
+    status, body = post(f"{base}/window/browser", {"browser": "edge"})
+    assert status == 200
+    assert body["ok"] is True
+    assert body["chosen"] == "edge"
+
+
 def test_window_state_shows_history(agent_api):
     agent, base = agent_api
     agent.history = [

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, FolderOpen, LoaderCircle, Pencil } from "lucide-react";
-import { fetchState, marksText, pickFolder, placeText, renameClip, updateYtDlp } from "./api";
-import type { ClipRow, WindowState } from "./types";
+import { Check, FolderOpen, LoaderCircle, Pencil, Settings } from "lucide-react";
+import { chooseBrowser, fetchState, marksText, pickFolder, placeText, renameClip, updateYtDlp } from "./api";
+import type { BrowserChoice, ClipRow, WindowState } from "./types";
 
 const emptyState: WindowState = {
   ok: false,
@@ -21,6 +21,54 @@ const emptyState: WindowState = {
     message: "",
   },
 };
+
+function BrowserIcon({ id }: { id: string }) {
+  if (id === "firefox") {
+    return (
+      <svg viewBox="0 0 32 32" className="h-8 w-8" aria-hidden="true">
+        <circle cx="16" cy="16" r="15" fill="#20123a" />
+        <path fill="#ff7139" d="M25.8 10.2c-1.2-2.8-3.6-4.8-6.5-5.6 1.8 1.7 2.8 3.7 3 5.8-2.2-2.7-5.3-4.2-8.8-4.2-1.3 0-2.6.2-3.8.7 2.3.4 4.2 1.6 5.5 3.4-3.8-.4-7.2 1.3-9.2 4.3 1.5-.8 3.2-1.1 4.9-.8-3.3 2-5.1 5.4-5.1 9.1 0 .6 0 1.2.1 1.8 1.3-3.6 4.3-6.2 8-7.1-1.6 1.8-2.4 4-2.4 6.4 0 4.6 3.3 8.4 7.7 9.2-2.5-1.8-4-4.6-4-7.7 0-3.6 2-6.7 5.1-8.3 1.2 2.3 1.7 4.8 1.4 7.3 2.3-2.2 3.6-5.2 3.6-8.5 0-2-.5-3.9-1.5-5.8z" />
+        <circle cx="18.5" cy="18.2" r="4.1" fill="#ffbd4f" />
+      </svg>
+    );
+  }
+  if (id === "chrome") {
+    return (
+      <svg viewBox="0 0 32 32" className="h-8 w-8" aria-hidden="true">
+        <circle cx="16" cy="16" r="15" fill="#f4f4f4" />
+        <path fill="#ea4335" d="M16 3a13 13 0 0 1 11.3 6.6H16a6.4 6.4 0 0 0-5.5 3.2L5.2 8.2A13 13 0 0 1 16 3z" />
+        <path fill="#fbbc05" d="M27.3 9.6A13 13 0 0 1 16 29l5.5-9.6A6.4 6.4 0 0 0 22.4 16h4.9z" />
+        <path fill="#34a853" d="M16 29A13 13 0 0 1 4.7 9.6L10.5 19A6.4 6.4 0 0 0 16 22.4 6.4 6.4 0 0 0 21.5 19.4L16 29z" />
+        <circle cx="16" cy="16" r="5.2" fill="#4285f4" />
+        <circle cx="16" cy="16" r="3.1" fill="#fff" />
+      </svg>
+    );
+  }
+  if (id === "edge") {
+    return (
+      <svg viewBox="0 0 32 32" className="h-8 w-8" aria-hidden="true">
+        <circle cx="16" cy="16" r="15" fill="#0c59a4" />
+        <path fill="#37c2b0" d="M7.2 20.8c1.8 4 5.6 6.4 10.2 6.4 4.8 0 8.6-2.6 10.2-6.5-2.3 2.2-5.3 3.3-8.6 3.3-5.2 0-8.8-2.8-8.8-6.8 0-3.3 2.5-5.8 6.4-6.6-4.8.4-8.8 3.4-9.4 10.2z" />
+        <path fill="#fff" d="M25.8 12.4c-1.3-4.2-5-7-9.6-7-1.8 0-3.5.5-5 1.3 4.7.3 8.2 3.2 8.2 7.2 0 1.4-.4 2.6-1.2 3.6 3.3-.4 6.1-2.2 7.6-5.1z" />
+      </svg>
+    );
+  }
+  if (id === "brave") {
+    return (
+      <svg viewBox="0 0 32 32" className="h-8 w-8" aria-hidden="true">
+        <circle cx="16" cy="16" r="15" fill="#fb542b" />
+        <path fill="#fff" d="M16 6.2 24.8 11v6.4c0 4.6-3.3 8.2-8.8 9.6-5.5-1.4-8.8-5-8.8-9.6V11L16 6.2zm0 3.1-5.6 3v4.7c0 3 2.1 5.5 5.6 6.6 3.5-1.1 5.6-3.6 5.6-6.6v-4.7L16 9.3z" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 32 32" className="h-8 w-8" aria-hidden="true">
+      <circle cx="16" cy="16" r="15" fill="#1d4f91" />
+      <circle cx="16" cy="16" r="8" fill="none" stroke="#9fd0ff" strokeWidth="2" />
+      <path fill="#9fd0ff" d="M16 8.5 18.2 16 16 23.5 13.8 16z" />
+    </svg>
+  );
+}
 
 function statusTone(status: string): string {
   if (status === "Saved") return "text-ok";
@@ -99,6 +147,9 @@ export default function App() {
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState("");
   const [shownProgress, setShownProgress] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [browserBusy, setBrowserBusy] = useState("");
+  const [browserNote, setBrowserNote] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const picking = useRef(false);
@@ -204,6 +255,22 @@ export default function App() {
     }
   }
 
+  async function pickBrowser(browser: BrowserChoice) {
+    if (!browser.supported || browserBusy) return;
+    setBrowserBusy(browser.id);
+    setBrowserNote("");
+    try {
+      await chooseBrowser(browser.id);
+      const next = await fetchState();
+      setState(next);
+      setBrowserNote(next.browser?.hint || `${browser.name} is ready.`);
+    } catch {
+      setBrowserNote("Clipper could not switch to that browser.");
+    } finally {
+      setBrowserBusy("");
+    }
+  }
+
   return (
     <div className="flex h-full bg-rail text-ink">
       <main className="flex min-w-0 flex-1 flex-col bg-panel">
@@ -231,10 +298,61 @@ export default function App() {
               />
               <span>{online ? "On" : "Off"}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((open) => !open)}
+              className="rounded-md bg-raised p-2 text-muted hover:bg-hover-soft hover:text-ink"
+              title="Settings"
+              aria-label="Settings"
+            >
+              <Settings size={16} />
+            </button>
           </div>
         </header>
         {state.tools_error ? (
           <p className="border-b border-line bg-raised px-6 py-2 text-[12px] text-danger">{state.tools_error}</p>
+        ) : null}
+        {settingsOpen ? (
+          <section className="border-b border-line bg-sidebar px-6 py-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-[12px] font-medium tracking-[0.14em] text-faint uppercase">Choose browser</h2>
+              <p className="text-[12px] text-muted">
+                Default: {state.browser?.default?.name || "unknown"}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {(state.browser?.browsers || []).map((browser) => {
+                const selected = state.browser?.chosen === browser.id;
+                const disabled = !browser.supported || !browser.installed || Boolean(browserBusy);
+                return (
+                  <button
+                    key={browser.id}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void pickBrowser(browser)}
+                    className={`flex items-center gap-3 rounded-xl border px-3 py-3 text-left ${
+                      selected ? "border-accent bg-raised" : "border-line bg-panel hover:bg-hover-soft"
+                    } disabled:opacity-45`}
+                  >
+                    <BrowserIcon id={browser.id} />
+                    <span>
+                      <span className="block text-[13px] font-medium text-ink">{browser.name}</span>
+                      <span className="block text-[11px] text-faint">
+                        {!browser.supported
+                          ? "Not supported"
+                          : browser.installed
+                            ? selected
+                              ? "Selected"
+                              : "Installed"
+                            : "Not found"}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-3 text-[12px] text-muted">{browserNote || state.browser?.hint}</p>
+          </section>
         ) : null}
         <div className="flex items-center justify-between gap-3 border-b border-line px-6 py-2">
           <p className={`text-[12px] ${ytdlp?.available ? "text-accent" : "text-muted"}`}>
