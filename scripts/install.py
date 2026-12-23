@@ -37,6 +37,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     path = tool_snapshot.write_snapshot()
     print(f"Recorded the tools already on this computer in {path}")
+    try:
+        import find_browser
+
+        browser = find_browser.report()
+        default = browser.get("default_browser") if isinstance(browser.get("default_browser"), dict) else {}
+        if default:
+            label = default.get("name") or "unknown"
+            location = default.get("path") or default.get("bundle_id") or ""
+            print(f"Default browser: {label}" + (f" ({location})" if location else ""))
+        firefox = browser.get("firefox") if isinstance(browser.get("firefox"), list) else []
+        if firefox:
+            print("Firefox: " + firefox[0])
+        else:
+            print("Firefox was not found.")
+    except (OSError, ValueError, ImportError) as error:
+        print(f"Could not look up this computer's browser: {error}")
     if args.snapshot_only:
         return 0
     status = install_packages()

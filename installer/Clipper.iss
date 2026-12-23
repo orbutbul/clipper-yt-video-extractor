@@ -38,6 +38,7 @@ Source: "..\scripts\setup-windows.ps1"; DestDir: "{app}\scripts"; Flags: ignorev
 Source: "..\scripts\uninstall.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\install.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\tool_snapshot.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\find_browser.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\Uninstall Clipper.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\clips\.gitkeep"; DestDir: "{app}\clips"; Flags: ignoreversion
 Source: "..\ui\dist\*"; DestDir: "{app}\ui\dist"; Flags: recursesubdirs ignoreversion
@@ -50,7 +51,7 @@ Name: "{group}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "{app}"
 Name: "{autodesktop}\Clipper"; Filename: "{app}\Open Clipper.bat"; WorkingDir: "{app}"; IconFilename: "{app}\clipper.ico"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -Firefox"; StatusMsg: "Checking for Firefox..."; Flags: waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -Firefox"; StatusMsg: "Looking for Firefox and your default browser..."; Flags: waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\setup-windows.ps1"" -InstallDir ""{app}"" -User"; StatusMsg: "Finishing Clipper setup..."; Flags: waituntilterminated runasoriginaluser
 
 [UninstallRun]

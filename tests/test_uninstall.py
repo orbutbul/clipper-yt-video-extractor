@@ -20,6 +20,7 @@ def load_module(name: str, path: Path):
 
 def load_uninstall():
     load_module("tool_snapshot", SNAPSHOT_PATH)
+    load_module("find_browser", ROOT / "scripts" / "find_browser.py")
     return load_module("clipper_uninstall", UNINSTALL_PATH)
 
 

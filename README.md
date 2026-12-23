@@ -45,7 +45,7 @@ Rebuild the installer after a Clipper change:
 
 That script builds the window, downloads the pinned tools listed in `installer\tools.json` when they are missing, and writes `dist\ClipperSetup.exe`. Re-run it whenever Clipper changes. After you bump a tool version in `installer\tools.json`, re-run it with `-RefreshTools`.
 
-`dist\ClipperSetup.exe` copies Clipper onto this PC, including the private download tools. After a signed Clipper add-on is installed, it stays in Firefox across restarts. Start Clipper from the desktop icon before you save.
+`dist\ClipperSetup.exe` copies Clipper onto this PC, including the private download tools. Setup looks up your default browser and Firefox, including installs outside Program Files. After a signed Clipper add-on is installed, it stays in Firefox across restarts. Start Clipper from the desktop icon before you save.
 
 Python 3.11 or newer has to be installed first. The installer uses the `py` launcher. The build machine also needs Node.js, because that is what builds the window.
 

@@ -46,25 +46,20 @@ def which_tool(*names: str) -> str:
 
 
 def firefox_present() -> str:
+    scripts = Path(__file__).resolve().parent
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    try:
+        import find_browser
+    except ImportError:
+        find_browser = None
+    if find_browser is not None:
+        found = find_browser.firefox_paths()
+        if found:
+            return str(found[0])
     found = which_tool("firefox", "firefox.exe")
     if found:
         return found
-    candidates = []
-    if is_windows():
-        for key in ("ProgramFiles", "ProgramFiles(x86)"):
-            base = os.environ.get(key, "").strip()
-            if base:
-                candidates.append(Path(base) / "Mozilla Firefox" / "firefox.exe")
-    elif is_macos():
-        candidates.extend(
-            [
-                Path("/Applications/Firefox.app"),
-                Path.home() / "Applications" / "Firefox.app",
-            ]
-        )
-    for path in candidates:
-        if path.exists():
-            return str(path)
     return ""
 
 

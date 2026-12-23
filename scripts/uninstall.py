@@ -23,6 +23,7 @@ SCRIPTS = Path(__file__).resolve().parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+import find_browser
 import tool_snapshot
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -155,6 +156,7 @@ def source_roots() -> list[Path]:
 
 def firefox_install_dirs() -> list[Path]:
     found: list[Path] = []
+    found.extend(find_browser.firefox_install_dirs())
     if is_windows():
         bases = []
         for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):

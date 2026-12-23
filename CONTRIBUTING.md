@@ -14,7 +14,7 @@ py -3 -m pip install -e ".[dev]"
 ## Checks
 
 ```powershell
-py -3 -m py_compile server.py host\host.py host\agent.py scripts\uninstall.py scripts\install.py scripts\tool_snapshot.py
+py -3 -m py_compile server.py host\host.py host\agent.py scripts\uninstall.py scripts\install.py scripts\tool_snapshot.py scripts\find_browser.py
 py -3 -m pytest -q
 ruff check .
 ```
