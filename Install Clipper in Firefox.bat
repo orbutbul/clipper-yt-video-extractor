@@ -7,6 +7,6 @@ if %errorlevel%==0 (
   python "%~dp0scripts\find_browser.py"
 )
 echo.
-echo Install the signed Clipper add-on in Firefox. A signed add-on stays installed after Firefox restarts.
-echo Temporary loads from about:debugging still work while you are developing.
+echo Install the unsigned Clipper add-on from clipper.xpi. Clipper does not write files into the Firefox install folder.
+echo Firefox Release and Beta refuse unsigned add-ons. Use Firefox ESR, Developer Edition, or Nightly, or load the add-on while developing.
 pause

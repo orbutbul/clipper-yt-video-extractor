@@ -1,10 +1,10 @@
 # Clipper
 
-Mark a start and end while a YouTube video is playing, then save that span as an mp4 or mp3 on this computer. Nothing is sent to a clip service. Firefox only delivers the save. A program already running on the machine downloads it and shows what is happening.
+Mark a start and end while a YouTube video is playing, then save that span as an mp4 or mp3 on this computer. Nothing is sent to a clip service. The browser add-on only delivers the save. A program already running on the machine downloads it and shows what is happening.
 
 ## What you get
 
-- A Firefox toolbar popup: video title, file name, in and out marks, a folder, and Save
+- A toolbar popup in Firefox, Chrome, or Edge: video title, file name, in and out marks, a folder, and Save
 - A desktop window with the clip being saved, a queue, a rough progress bar, a log, and clips you have already saved. The window is shown in WebView2
 - Downloads that run in the background. The finished file is written to the project's `clips` folder, then moved to the folder you chose
 
@@ -14,12 +14,12 @@ Press **I** for the start and **O** for the end. If the pointer is over the time
 
 | Tool | Why |
 | --- | --- |
-| Windows | The window, the folder picker, and the hidden download are Windows-specific |
+| Windows or macOS | Clipper runs on both. The Windows installer is the packaged Windows path |
 | Python 3.11+ | The local program and the download script |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Fetches the YouTube media |
 | [ffmpeg](https://ffmpeg.org/) | Cuts the clip |
 | QuickJS or Node.js | yt-dlp's YouTube JavaScript runtime |
-| Firefox 121+ | The toolbar add-on |
+| Firefox 121+, Chrome 121+, or Edge | The toolbar add-on |
 
 ```powershell
 .\Install Clipper.bat
@@ -32,6 +32,14 @@ python3 scripts/install.py
 ```
 
 That records which shared tools are already on this computer, then installs Clipper's Python packages.
+
+On macOS, also register the browser helper:
+
+```bash
+python3 scripts/install-mac-host.py
+```
+
+That lets Firefox, Chrome, and Edge talk to Clipper on this Mac.
 
 A source checkout can use ffmpeg and a JavaScript runtime from `PATH`. The Windows installer ships private copies of yt-dlp, ffmpeg, and QuickJS.
 
@@ -55,11 +63,28 @@ Rebuild the installer after a Clipper change:
 
 That script builds the window, downloads the pinned tools listed in `installer\tools.json` when they are missing, and writes `dist\ClipperSetup.exe`. Re-run it whenever Clipper changes. After you bump a tool version in `installer\tools.json`, re-run it with `-RefreshTools`.
 
-`dist\ClipperSetup.exe` copies Clipper onto this PC, including the private download tools. Setup looks up your default browser and Firefox, including installs outside Program Files. After a signed Clipper add-on is installed, it stays in Firefox across restarts. Start Clipper from the desktop icon before you save.
+`dist\ClipperSetup.exe` copies Clipper onto this PC, including the private download tools and the unsigned add-on file `clipper.xpi`. Setup looks up your default browser and Firefox, including installs outside Program Files. Start Clipper from the desktop icon before you save. Then install the add-on in the browser you use. Clipper does not write files into the browser install folder.
 
 Python 3.11 or newer has to be installed first. The installer uses the `py` launcher. The build machine also needs Node.js, because that is what builds the window.
 
-Chrome, Edge, and the other Chromium browsers do not have Firefox's Install Add-on From File button. A normal Chrome install also refuses a packed extension that did not come from the Chrome Web Store. Turn on Developer mode at `chrome://extensions` or `edge://extensions`, choose Load unpacked, and pick the `extension` folder. That unpacked add-on stays loaded after the browser closes. Firefox's about:debugging load does not.
+## Install the add-on
+
+Clipper ships an unsigned add-on. Install it once. It stays after the browser restarts. Clipper does not hook Firefox, Chrome, or Edge.
+
+Pack the add-on from a source checkout:
+
+```powershell
+py -3 scripts\pack-extension.py
+```
+
+```bash
+python3 scripts/pack-extension.py
+```
+
+That writes `dist/clipper.xpi`.
+
+- Chrome or Edge: turn on Developer mode at `chrome://extensions` or `edge://extensions`, choose Load unpacked, and pick the `extension` folder. That unpacked add-on stays loaded after the browser closes. A normal Chrome install refuses a packed extension that did not come from the Chrome Web Store.
+- Firefox: open `about:addons`, choose Install Add-on From File, and pick `dist/clipper.xpi` or the installed `clipper.xpi`. Firefox Release and Beta refuse unsigned add-ons. Firefox ESR, Developer Edition, and Nightly can install this unsigned file after you set `xpinstall.signatures.required` to `false` in `about:config`.
 
 ## Start it
 
@@ -75,11 +100,23 @@ cd ..
 
 That opens the Clipper window. Leave it open while you save. Closing the window stops the program that receives saves. If Clipper cannot start, `Open Clipper.bat` keeps the error on screen. The gear in the Clipper window opens Settings, where you can click Firefox, Chrome, Edge, or Brave.
 
-Load `extension/manifest.json` from `about:debugging` as a temporary add-on while developing. After a change to the add-on, reload it there and refresh the YouTube tab. A signed add-on from Mozilla is what keeps Clipper installed after Firefox restarts.
+On macOS, start the same window with:
+
+```bash
+python3 clipper.py
+```
+
+Install the add-on as described above, then refresh the YouTube tab. After a change to the add-on, pack it again if you use the `.xpi`, reload it in the browser, and refresh YouTube.
 
 The popup can leave the folder blank. A blank folder means the `clips` folder next to `server.py`. Typing a folder, or picking one in the Clipper window, is where the finished file is moved.
 
-Quality, padding, and the download mode still live on the add-on settings page: **about:addons → Clipper → Preferences**.
+Quality, padding, and the download mode still live on the add-on settings page. In Firefox that is **about:addons → Clipper → Preferences**. In Chrome or Edge, open the Clipper details page and choose Extension options.
+
+## How Clipper runs
+
+The browser add-on is only the messenger. `clipper.py` is the program that must already be running. It listens on `127.0.0.1:8734`, keeps the queue, and shows the window. Each save starts `clipper --job` in the background. That process is the download. The window reads `host/job.json` for the log and the percent.
+
+The add-on reads this computer's Clipper token through the native helper `com.clipper.host`. On Windows, `scripts\build-native-host.ps1` builds `host\windows\clipper-host.exe` and registers it. On macOS, `python3 scripts/install-mac-host.py` registers `host/macos/clipper-host` for Firefox, Chrome, and Edge.
 
 ## How a save moves
 
@@ -95,12 +132,13 @@ Note: look for two streams messing up the loading bar. Best-quality saves often 
 ## Repository layout
 
 ```
-host/agent.py        The program Firefox talks to, and the WebView2 window
+clipper.py           One entry: window, browser helper, or download
+host/agent.py        The program the add-on talks to, and the desktop window
 ui/                  The window face: React, Tailwind, and the built files
 server.py            yt-dlp and ffmpeg
-extension/           Firefox add-on
-host/                Native-messaging helper used by the settings page
-scripts/             Build, test, and uninstall helpers
+extension/           Firefox, Chrome, and Edge add-on
+host/                Native-messaging helper, plus Windows and Mac launchers
+scripts/             Build, pack, test, and uninstall helpers
 ```
 
 ## Tests
@@ -119,7 +157,7 @@ Live cases hit real YouTube videos and are not part of CI:
 
 ## Uninstall
 
-Use this when you want Clipper off the computer. The uninstaller stops the local program, undoes the Firefox and native-host setup, deletes clips saved inside the Clipper folder, and deletes that folder. Clips you already moved to another folder stay where they are.
+Use this when you want Clipper off the computer. The uninstaller stops the local program, undoes the browser add-on and native-host setup, deletes clips saved inside the Clipper folder, and deletes that folder. Clips you already moved to another folder stay where they are.
 
 ### Before you start
 
@@ -183,7 +221,7 @@ If an older Clipper install left Firefox startup files behind, Windows may ask f
 
 - The running Clipper window and download processes
 - Leftover Firefox startup files from older Clipper installs: `clipper.cfg` and `clipper-autoconfig.js`
-- Native-host registration for Firefox, and for Chrome or Edge if that helper was registered
+- Native-host registration for Firefox, Chrome, and Edge
 - Desktop and Start menu shortcuts
 - Clipper's app-data folder, including the local token and any yt-dlp copy Clipper updated for itself
 - Clips saved in the repo's `clips` folder
@@ -226,9 +264,9 @@ On macOS, use `python3 scripts/uninstall.py` with the same flags.
 
 ### After uninstall
 
-1. Open `about:addons` and remove Clipper if it is listed.
+1. Remove Clipper from `about:addons` in Firefox if it is still listed.
 2. If you used Chrome or Edge, remove the unpacked Clipper add-on from `chrome://extensions` or `edge://extensions`.
-3. If an older install left Firefox startup files behind and Windows asked for permission, run `Uninstall Clipper.bat` again as administrator, or delete `clipper.cfg` and `defaults\pref\clipper-autoconfig.js` from the Firefox install folder.
+3. If an older install left Firefox startup files behind, run `Uninstall Clipper.bat` again as administrator, or delete `clipper.cfg` and `defaults\pref\clipper-autoconfig.js` from the Firefox install folder.
 
 ## License
 

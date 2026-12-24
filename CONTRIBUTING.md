@@ -6,19 +6,34 @@ small and named for the change they introduce (`feat:`, `fix:`, `docs:`,
 
 ## Setup
 
+Windows:
+
 ```powershell
 py -3 scripts\install.py
 py -3 -m pip install -e ".[dev]"
 ```
 
+macOS:
+
+```bash
+python3 scripts/install.py
+python3 scripts/install-mac-host.py
+python3 -m pip install -e ".[dev]"
+```
+
 ## Checks
 
 ```powershell
-py -3 -m py_compile server.py clipper_paths.py host\host.py host\agent.py scripts\uninstall.py scripts\install.py scripts\tool_snapshot.py scripts\find_browser.py scripts\browser_setup.py scripts\package_standalone.py
+py -3 -m py_compile clipper.py runtime.py clipper_paths.py server.py host\host.py host\agent.py scripts\uninstall.py scripts\install.py scripts\tool_snapshot.py scripts\find_browser.py scripts\browser_setup.py scripts\package_standalone.py scripts\pack-extension.py
 py -3 -m pytest -q
 ruff check .
 ```
 
+On macOS, use `python3` in place of `py -3`.
+
+Pack the unsigned add-on with `python3 scripts/pack-extension.py`. Rebuild the
+Windows native helper with `scripts/build-native-host.ps1`. Package a frozen
+download with `Package Clipper.bat`.
+
 Do not commit `_work/`, logs, `host/history.json`, `host/firefox.json`, `host/host.bat`,
-compiled `*.exe` helpers, or Firefox profile folders. Rebuild helpers with
-`scripts/build-native-host.ps1`.
+compiled `*.exe` helpers, or browser profile folders.
