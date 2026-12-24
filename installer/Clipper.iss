@@ -22,6 +22,9 @@ SetupIconFile=..\clipper.ico
 UninstallDisplayIcon={app}\clipper.ico
 
 [Files]
+Source: "..\clipper.py"; DestDir: "{app}"
+Source: "..\runtime.py"; DestDir: "{app}"
+Source: "..\clipper_paths.py"; DestDir: "{app}"
 Source: "..\server.py"; DestDir: "{app}"
 Source: "..\requirements.txt"; DestDir: "{app}"
 Source: "..\pyproject.toml"; DestDir: "{app}"

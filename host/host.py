@@ -14,10 +14,11 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent.parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from clipper_paths import app_root, frozen, host_dir
+import runtime
 
-ROOT = app_root()
-HOST_DIR = host_dir()
+ROOT = runtime.install_root()
+HOST_DIR = runtime.state_dir()
+HOST_CODE = ROOT / "host"
 JOB_FILE = HOST_DIR / "job.json"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -143,7 +144,7 @@ def helper_pids() -> list[int]:
         cmd = command.lower()
         if pid <= 0 or pid == self_pid or marker not in cmd:
             continue
-        if "host.py" in cmd or "host-launcher" in cmd or "clipper-host" in cmd:
+        if "host.py" in cmd or "host-launcher" in cmd or "clipper-host" in cmd or "--host" in cmd:
             continue
         if "clipper.exe" in cmd and "--job" not in cmd:
             continue
@@ -207,20 +208,13 @@ def start_job(clips: list) -> dict:
             "progress_text": "Starting download…",
         }
     )
-    exe = Path(sys.executable)
-    pythonw = exe.with_name("pythonw.exe")
-    console_python = exe if exe.name.lower() != "pythonw.exe" else exe.with_name("python.exe")
+    command = runtime.clipper_argv("--job", str(request_path))
     new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-    job_command = (
-        [str(ROOT / "Clipper.exe"), "--job", str(request_path)]
-        if frozen()
-        else [str(exe), str(ROOT / "server.py"), "--job", str(request_path)]
-    )
     if os.name != "nt":
         log_path = HOST_DIR / "server.log"
         log = open(log_path, "a", encoding="utf-8")
         subprocess.Popen(
-            job_command,
+            command,
             cwd=str(ROOT),
             start_new_session=True,
             close_fds=True,
@@ -229,34 +223,12 @@ def start_job(clips: list) -> dict:
             stderr=log,
         )
         return {"ok": True, "id": job_id}
-    if frozen():
-        command = [str(ROOT / "Clipper.exe"), "--job", str(request_path)]
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW
-        flags |= getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
-        if SHOW_DOWNLOAD_CONSOLE and new_console:
-            command.append("--console")
-            flags = (
-                getattr(subprocess, "DETACHED_PROCESS", 0)
-                | subprocess.CREATE_NEW_PROCESS_GROUP
-                | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
-            )
-        log_path = HOST_DIR / "server.log"
-        log = open(log_path, "a", encoding="utf-8")
-        subprocess.Popen(
-            command,
-            cwd=str(ROOT),
-            creationflags=flags,
-            close_fds=True,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=log,
-        )
-        return {"ok": True, "id": job_id}
+    exe = Path(sys.executable)
+    pythonw = exe.with_name("pythonw.exe")
     if SHOW_DOWNLOAD_CONSOLE and new_console:
-        launcher = str(console_python if console_python.exists() else exe)
         opener = str(pythonw if pythonw.exists() else exe)
         # Same breakaway launch as the folder picker. The opener, not this
-        # process, creates the console, so Firefox's pipes stay intact.
+        # process, creates the console, so the browser pipes stay intact.
         flags = (
             getattr(subprocess, "DETACHED_PROCESS", 0)
             | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -266,7 +238,7 @@ def start_job(clips: list) -> dict:
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = 1
         subprocess.Popen(
-            [opener, str(HOST_DIR / "open_console.py"), launcher, str(ROOT / "server.py"), str(request_path)],
+            [opener, str(runtime.resource("host", "open_console.py")), str(request_path)],
             cwd=str(ROOT),
             creationflags=flags,
             startupinfo=startup,
@@ -276,13 +248,12 @@ def start_job(clips: list) -> dict:
             stderr=subprocess.DEVNULL,
         )
     else:
-        launcher = str(pythonw if pythonw.exists() else exe)
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW
         flags |= getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
         log_path = HOST_DIR / "server.log"
         log = open(log_path, "a", encoding="utf-8")
         subprocess.Popen(
-            [launcher, str(ROOT / "server.py"), "--job", str(request_path)],
+            command,
             cwd=str(ROOT),
             creationflags=flags,
             close_fds=True,
@@ -313,9 +284,7 @@ def pick_folder(initial: str) -> str:
     if start.is_file() or not start.exists():
         start = start.parent if start.parent.exists() else Path.home() / "Downloads"
     result_path = HOST_DIR / f"browse-{uuid.uuid4().hex}.txt"
-    exe = Path(sys.executable)
-    pythonw = exe.with_name("pythonw.exe")
-    launcher = str(pythonw if pythonw.exists() else exe)
+    command = runtime.clipper_argv("--pick-folder", str(start), str(result_path))
     flags = 0
     startup = None
     popen_kwargs: dict = {
@@ -339,13 +308,8 @@ def pick_folder(initial: str) -> str:
     else:
         popen_kwargs["start_new_session"] = True
     try:
-        picker = (
-            [str(ROOT / "Clipper.exe"), "--pick-folder", str(start), str(result_path)]
-            if frozen()
-            else [launcher, str(HOST_DIR / "pick_folder.py"), str(start), str(result_path)]
-        )
         proc = subprocess.Popen(
-            picker,
+            command,
             **popen_kwargs,
         )
         deadline = time.time() + 300

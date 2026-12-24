@@ -3,6 +3,9 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 HOST_DIR="$(cd "$DIR/.." && pwd)"
 ROOT="$(cd "$HOST_DIR/.." && pwd)"
+if [[ -x "$ROOT/Clipper" ]]; then
+  exec "$ROOT/Clipper" --host
+fi
 if [[ -x "$ROOT/.venv/bin/python" ]]; then
   PYTHON="$ROOT/.venv/bin/python"
 elif command -v python3 >/dev/null 2>&1; then
@@ -11,4 +14,4 @@ else
   echo "Python 3 was not found." >&2
   exit 1
 fi
-exec "$PYTHON" -u "$HOST_DIR/host.py"
+exec "$PYTHON" -u "$ROOT/clipper.py" --host

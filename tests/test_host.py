@@ -82,7 +82,10 @@ def test_frozen_host_save_starts_clipper_exe(monkeypatch, tmp_path):
         started["args"] = list(args)
         return None
 
-    monkeypatch.setattr(host, "frozen", lambda: True)
+    binary = tmp_path / "Clipper.exe"
+    binary.write_bytes(b"")
+    monkeypatch.setattr(host.runtime.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(host.runtime.sys, "executable", str(binary))
     monkeypatch.setattr(host, "ROOT", tmp_path)
     monkeypatch.setattr(host, "SHOW_DOWNLOAD_CONSOLE", False)
     monkeypatch.setattr(host, "stop_download", lambda: None)
@@ -138,9 +141,7 @@ def test_host_save_can_show_a_console(monkeypatch, tmp_path):
     )
     assert reply["ok"] is True
     assert started["args"][1].endswith("open_console.py")
-    assert started["args"][2].lower().endswith("python.exe")
-    assert started["args"][3].endswith("server.py")
-    assert started["args"][4].endswith(".json")
+    assert started["args"][2].endswith(".json")
     assert started["stdin"] is subprocess.DEVNULL
     assert started["flags"] & getattr(host.subprocess, "DETACHED_PROCESS", 0)
     assert started["flags"] & getattr(host.subprocess, "CREATE_NO_WINDOW", 0) == 0
@@ -220,7 +221,7 @@ def test_host_browse_starts_visible_picker(monkeypatch, tmp_path):
     def fake_popen(args, **kwargs):
         started["args"] = list(args)
         started["flags"] = kwargs.get("creationflags") or 0
-        dest = Path(args[3])
+        dest = Path(args[-1])
         dest.write_text(str(tmp_path), encoding="utf-8")
         return FakeProc()
 
@@ -230,7 +231,7 @@ def test_host_browse_starts_visible_picker(monkeypatch, tmp_path):
     reply = host.handle({"action": "browse", "folder": str(tmp_path)})
     assert reply["ok"] is True
     assert reply["path"] == str(tmp_path)
-    assert started["args"][1].endswith("pick_folder.py")
+    assert "--pick-folder" in started["args"]
     assert started["flags"] & getattr(host.subprocess, "CREATE_NO_WINDOW", 0) == 0
 
 

@@ -31,13 +31,14 @@ WORK = DIST / "pyinstaller-work"
 SPEC = DIST / "pyinstaller-spec"
 
 COPY_FILES = [
+    "clipper.py",
+    "runtime.py",
     "server.py",
     "clipper_paths.py",
     "requirements.txt",
     "pyproject.toml",
     "LICENSE",
     "README.md",
-    "HANDOFF.md",
     "Open Clipper.bat",
     "clipper.ico",
 ]
@@ -178,6 +179,10 @@ def pyinstaller_base() -> list[str]:
         "--hidden-import",
         "server",
         "--hidden-import",
+        "runtime",
+        "--hidden-import",
+        "clipper",
+        "--hidden-import",
         "clipper_paths",
         "--hidden-import",
         "browser_setup",
@@ -212,7 +217,7 @@ def freeze_executables() -> tuple[Path, Path]:
     ]
     if icon.is_file():
         windowed.extend(["--icon", str(icon)])
-    windowed.append(str(ROOT / "host" / "agent.py"))
+    windowed.append(str(ROOT / "clipper.py"))
     run(windowed)
     host = pyinstaller_base() + [
         "--onefile",
@@ -238,6 +243,8 @@ def assemble_standalone() -> Path:
         shutil.rmtree(STANDALONE)
     shutil.copytree(clipper_dir, STANDALONE)
     copy_file(host_exe, STANDALONE / "clipper-host.exe")
+    copy_file(ROOT / "clipper.py", STANDALONE / "clipper.py")
+    copy_file(ROOT / "runtime.py", STANDALONE / "runtime.py")
     copy_file(ROOT / "server.py", STANDALONE / "server.py")
     copy_file(ROOT / "clipper_paths.py", STANDALONE / "clipper_paths.py")
     copy_file(ROOT / "clipper.ico", STANDALONE / "clipper.ico")

@@ -2,6 +2,17 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
+if exist "%~dp0Clipper.exe" (
+  "%~dp0Clipper.exe"
+  if errorlevel 1 (
+    echo.
+    echo Clipper failed to start. The error is above.
+    pause
+    exit /b 1
+  )
+  exit /b 0
+)
+
 set "PYEXE="
 where py >nul 2>&1
 if %errorlevel%==0 (
@@ -29,7 +40,7 @@ if not errorlevel 1 (
 )
 
 echo Starting Clipper...
-%PYEXE% "%~dp0host\agent.py"
+%PYEXE% "%~dp0clipper.py"
 if errorlevel 1 (
   echo.
   echo Clipper failed to start. The error is above.

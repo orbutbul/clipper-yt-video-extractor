@@ -17,11 +17,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from clipper_paths import app_root
+import runtime
 
-ROOT = app_root()
+ROOT = runtime.install_root()
 DOWNLOADS = Path.home() / "Downloads"
-CLIP_DIR = ROOT / "clips"
+CLIP_DIR = (runtime.app_data_dir() / "clips") if runtime.is_frozen() else (ROOT / "clips")
 PRESETS = {
     "mp4": CLIP_DIR,
     "mp3": CLIP_DIR,
@@ -56,7 +56,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 console_output = False
 HIDDEN_BIN = ROOT / "hidden-bin"
 TOOLS_DIR = ROOT / "tools"
-JOB_FILE = ROOT / "host" / "job.json"
+JOB_FILE = runtime.state_dir() / "job.json"
 YTDLP_RELEASES = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
 YTDLP_DOWNLOAD = "https://github.com/yt-dlp/yt-dlp/releases/download/{version}/yt-dlp.exe"
 YTDLP_SUMS = "https://github.com/yt-dlp/yt-dlp/releases/download/{version}/SHA2-256SUMS"
@@ -123,10 +123,8 @@ def yt_dlp_bin() -> list[str]:
     bundled = tool_file("yt-dlp")
     if bundled is not None:
         return [str(bundled)]
-    from clipper_paths import frozen
-
-    if frozen():
-        return ["yt-dlp"]
+    if runtime.is_frozen():
+        return runtime.clipper_argv("--yt-dlp")
     return [sys.executable, "-u", "-m", "yt_dlp"]
 
 
@@ -880,7 +878,7 @@ def kill_stray_downloads() -> None:
         low = cmd.lower()
         if pid in keep or pid <= 0 or not cmd:
             continue
-        if "server.py" in low and marker in low:
+        if ("server.py" in low or "--job" in low) and marker in low:
             continue
         if marker in low and ("yt_dlp" in low or "yt-dlp" in low or "ffmpeg" in low or "\\_work\\" in low):
             subprocess.run(
@@ -1217,7 +1215,8 @@ def duration_of(path: Path) -> str:
 
 def run_job(job: dict) -> None:
     global busy, current_job_id
-    work = ROOT / "_work" / job["id"]
+    work_root = (runtime.app_data_dir() / "_work") if runtime.is_frozen() else (ROOT / "_work")
+    work = work_root / job["id"]
     work.mkdir(parents=True, exist_ok=True)
     grouped: dict[tuple[str, str, str], list[int]] = {}
     try:
@@ -1390,7 +1389,7 @@ def main() -> None:
         console_output = "--console" in sys.argv
         run_job_file(Path(sys.argv[2]))
         return
-    print("Start Clipper with Open Clipper.bat. Each save runs server.py --job.")
+    print("Start Clipper with clipper.py. Each save runs clipper --job.")
     raise SystemExit(1)
 
 

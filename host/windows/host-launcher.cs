@@ -9,26 +9,35 @@ internal static class Program
     {
         var folder = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
         var hostDir = Path.GetFullPath(Path.Combine(folder, ".."));
-        var host = Path.Combine(hostDir, "host.py");
-        var localPython = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            @"Programs\Python\Python313");
-        var python = Path.Combine(localPython, "python.exe");
-        if (!File.Exists(python))
-        {
-            python = Path.Combine(localPython, "pythonw.exe");
-        }
+        var root = Path.GetFullPath(Path.Combine(hostDir, ".."));
+        var frozen = Path.Combine(root, "Clipper.exe");
         var start = new ProcessStartInfo
         {
-            FileName = python,
-            Arguments = "-u \"" + host + "\"",
-            WorkingDirectory = Path.GetFullPath(Path.Combine(hostDir, "..")),
+            WorkingDirectory = root,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        if (File.Exists(frozen))
+        {
+            start.FileName = frozen;
+            start.Arguments = "--host";
+        }
+        else
+        {
+            var localPython = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                @"Programs\Python\Python313");
+            var python = Path.Combine(localPython, "python.exe");
+            if (!File.Exists(python))
+            {
+                python = Path.Combine(localPython, "pythonw.exe");
+            }
+            start.FileName = python;
+            start.Arguments = "-u \"" + Path.Combine(root, "clipper.py") + "\" --host";
+        }
         using (var process = Process.Start(start))
         {
             var stdin = Console.OpenStandardInput();

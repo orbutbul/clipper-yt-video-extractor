@@ -21,10 +21,12 @@ from urllib.request import urlopen
 
 if str(Path(__file__).resolve().parent.parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from clipper_paths import app_root, frozen, host_dir, ui_dist
+from clipper_paths import frozen, ui_dist
+import runtime
 
-ROOT = app_root()
-HOST_DIR = host_dir()
+ROOT = runtime.install_root()
+HOST_DIR = runtime.state_dir()
+HOST_CODE = ROOT / "host"
 ADDRESS = ("127.0.0.1", 8734)
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -54,7 +56,7 @@ API_TOKEN = ""
 TOKEN_HEADER = "X-Clipper-Token"
 TOKEN_COOKIE = "clipper_token"
 
-spec = importlib.util.spec_from_file_location("clipper_native_host", HOST_DIR / "host.py")
+spec = importlib.util.spec_from_file_location("clipper_native_host", runtime.resource("host", "host.py"))
 native = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
 spec.loader.exec_module(native)
@@ -439,12 +441,7 @@ def queue_labels() -> list[str]:
 
 
 def launch_console(request_path: Path) -> subprocess.Popen | None:
-    exe = Path(sys.executable)
-    python = exe if exe.name.lower() != "pythonw.exe" else exe.with_name("python.exe")
-    if frozen():
-        command = [str(exe), "--job", str(request_path)]
-    else:
-        command = [str(python if python.exists() else exe), "-u", str(ROOT / "server.py"), "--job", str(request_path)]
+    command = runtime.clipper_argv("--job", str(request_path))
     popen_kwargs: dict = {
         "cwd": str(ROOT),
         "close_fds": True,
@@ -1187,7 +1184,7 @@ def main() -> None:
 def run_pick_folder() -> None:
     initial = sys.argv[2] if len(sys.argv) > 2 else ""
     dest = Path(sys.argv[3]) if len(sys.argv) > 3 else HOST_DIR / "browse-result.txt"
-    spec = importlib.util.spec_from_file_location("clipper_pick_folder", HOST_DIR / "pick_folder.py")
+    spec = importlib.util.spec_from_file_location("clipper_pick_folder", runtime.resource("host", "pick_folder.py"))
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
