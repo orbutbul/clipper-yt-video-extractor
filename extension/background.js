@@ -196,7 +196,7 @@ async function nativeHost(action, extra = {}) {
 function failureText(error) {
   const text = String(error?.message || error || "");
   if (/Failed to fetch|NetworkError|native host|helper didn't answer/i.test(text)) {
-    return "Reload Clipper in about:debugging, allow it to start programs, then try again.";
+    return "Reload the Clipper add-on, then try again.";
   }
   return text || "Something went wrong.";
 }
@@ -384,7 +384,7 @@ async function serverControl(action) {
   return { ok: ready, ready, running: ready };
 }
 
-async function stopIfFirefoxClosed() {
+async function stopIfBrowserClosed() {
   try {
     const windows = await ext.windows.getAll();
     if (windows.length) return;
@@ -394,13 +394,13 @@ async function stopIfFirefoxClosed() {
   try {
     await nativeHost("off");
   } catch {
-    /* Firefox is going away */
+    /* The browser is going away */
   }
 }
 
 if (ext.windows?.onRemoved) {
   ext.windows.onRemoved.addListener(() => {
-    stopIfFirefoxClosed();
+    stopIfBrowserClosed();
   });
 }
 
@@ -429,5 +429,5 @@ ext.storage.local.get("watch").then((stored) => {
 try {
   ext.action.setPopup({ popup: "popup.html" });
 } catch {
-  // Firefox attaches the toolbar menu from the manifest.
+  // The toolbar popup is also declared in the manifest.
 }

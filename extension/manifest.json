@@ -14,6 +14,7 @@
     "http://127.0.0.1/*",
     "http://localhost/*"
   ],
+  "minimum_chrome_version": "121",
   "browser_specific_settings": {
     "gecko": {
       "id": "clipper@localhost",

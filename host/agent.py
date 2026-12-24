@@ -1,4 +1,4 @@
-"""Clipper on this computer. Firefox only sends the clip; this program downloads it."""
+"""Clipper on this computer. The browser add-on sends the clip; this program downloads it."""
 
 from __future__ import annotations
 

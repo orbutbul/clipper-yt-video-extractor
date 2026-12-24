@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import shutil
 import subprocess
@@ -5,7 +7,15 @@ from pathlib import Path
 
 import pytest
 
-LOGIC = Path(__file__).resolve().parents[1] / "extension" / "clip-logic.js"
+ROOT = Path(__file__).resolve().parents[1]
+LOGIC = ROOT / "extension" / "clip-logic.js"
+MANIFEST = ROOT / "extension" / "manifest.json"
+CHROME_EXTENSION_ID = "kgekmmpoccjojaimikdjbamifdgdjfph"
+
+
+def chrome_extension_id(public_key: str) -> str:
+    digest = hashlib.sha256(base64.b64decode(public_key)).hexdigest()[:32]
+    return "".join(chr(ord("a") + int(digit, 16)) for digit in digest)
 
 
 def eval_js(expression: str):
@@ -129,6 +139,27 @@ def test_mark_keys_default_and_reject_duplicates():
     assert eval_js('clipChordFromEvent({key: "I", ctrlKey: true, altKey: false, shiftKey: true, metaKey: false})') == "ctrl+shift+i"
     assert eval_js('clipEventMatchesChord({key: "i", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false}, "i")') is True
     assert eval_js('clipEventMatchesChord({key: "i", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false}, "i")') is False
+
+
+def test_manifest_supports_firefox_and_chrome():
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    assert manifest["manifest_version"] == 3
+    assert manifest["browser_specific_settings"]["gecko"]["id"] == "clipper@localhost"
+    assert manifest["minimum_chrome_version"] == "121"
+    assert manifest["background"]["scripts"] == ["clip-logic.js", "background.js"]
+    assert manifest["background"]["service_worker"] == "background.js"
+    assert "nativeMessaging" in manifest["permissions"]
+    assert chrome_extension_id(manifest["key"]) == CHROME_EXTENSION_ID
+
+
+def test_extension_copy_is_not_firefox_only():
+    blocked = ("about:debugging", "Firefox only", "Closing Firefox")
+    for path in (ROOT / "extension").glob("*"):
+        if path.suffix not in {".js", ".html", ".css", ".json"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for phrase in blocked:
+            assert phrase not in text, f"{path.name} still says {phrase!r}"
 
 
 def test_format_time_marks():

@@ -282,7 +282,7 @@ async function restore() {
   paintFolders(stored.recentFolders);
   const up = await probeClipperServer();
   paintServer(up);
-  if (!up) setStatus("Reload the add-on in about:debugging, then allow it to start programs.", "error");
+  if (!up) setStatus("Reload the Clipper add-on, then try again.", "error");
 }
 
 restore();
