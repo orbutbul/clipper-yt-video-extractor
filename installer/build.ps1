@@ -141,6 +141,8 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) { throw "The icon build failed." }
 Ensure-Tools
 Build-Ui
+& py -3 (Join-Path $root "scripts\pack-extension.py")
+if ($LASTEXITCODE -ne 0) { throw "The add-on pack failed." }
 New-Item -ItemType Directory -Path $distDir -Force | Out-Null
 if (Test-Path $setupPath) { Remove-Item -Force $setupPath }
 & $iscc (Join-Path $PSScriptRoot "Clipper.iss")

@@ -66,4 +66,10 @@ if ($User) {
     }
     & (Join-Path $InstallDir "scripts\build-native-host.ps1")
     if ($LASTEXITCODE -ne 0) { throw "Could not register the Firefox helper." }
+    if ($python -eq "py") {
+        & py -3 (Join-Path $InstallDir "scripts\pack-extension.py")
+    } else {
+        & python (Join-Path $InstallDir "scripts\pack-extension.py")
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Could not pack the Clipper add-on." }
 }

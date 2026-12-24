@@ -30,6 +30,7 @@ Source: "..\README.md"; DestDir: "{app}"
 Source: "..\Open Clipper.bat"; DestDir: "{app}"
 Source: "..\clipper.ico"; DestDir: "{app}"
 Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: recursesubdirs ignoreversion
+Source: "..\dist\clipper.xpi"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\host\*.py"; DestDir: "{app}\host"; Flags: ignoreversion
 Source: "..\host\windows\*.cs"; DestDir: "{app}\host\windows"; Flags: ignoreversion
 Source: "..\scripts\build-native-host.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
@@ -39,6 +40,7 @@ Source: "..\scripts\install.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\tool_snapshot.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\find_browser.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\browser_setup.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\pack-extension.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\Uninstall Clipper.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\clips\.gitkeep"; DestDir: "{app}\clips"; Flags: ignoreversion
 Source: "..\ui\dist\*"; DestDir: "{app}\ui\dist"; Flags: recursesubdirs ignoreversion

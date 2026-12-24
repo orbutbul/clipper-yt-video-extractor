@@ -72,6 +72,7 @@ GENERATED_FILES = (
     "host/edge.json",
     "host/brave.json",
     "host/host.bat",
+    "dist/clipper.xpi",
     "host/server.log",
     "host/jobs.log",
     "host/clipper.log",

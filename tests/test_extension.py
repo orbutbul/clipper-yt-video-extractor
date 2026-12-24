@@ -152,6 +152,30 @@ def test_manifest_supports_firefox_and_chrome():
     assert chrome_extension_id(manifest["key"]) == CHROME_EXTENSION_ID
 
 
+def test_pack_extension_writes_an_unsigned_xpi(tmp_path, monkeypatch):
+    import importlib.util
+    import zipfile
+
+    spec = importlib.util.spec_from_file_location(
+        "clipper_pack_extension",
+        ROOT / "scripts" / "pack-extension.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    output = tmp_path / "clipper.xpi"
+    monkeypatch.setattr(module, "OUTPUT", output)
+
+    packed = module.pack()
+
+    assert packed == output
+    with zipfile.ZipFile(output) as archive:
+        names = set(archive.namelist())
+    assert "manifest.json" in names
+    assert "background.js" in names
+    assert "theme.js" not in names
+
+
 def test_extension_copy_is_not_firefox_only():
     blocked = ("about:debugging", "Firefox only", "Closing Firefox")
     for path in (ROOT / "extension").glob("*"):
