@@ -60,4 +60,4 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 Filename: "py.exe"; Parameters: "-3 ""{app}\scripts\uninstall.py"" --yes --from-setup"; Flags: waituntilterminated runasoriginaluser; RunOnceId: "ClipperUserCleanup"
 
 [Messages]
-FinishedLabel=Clipper is installed. Install the signed Clipper add-on in Firefox, then start Clipper from the desktop icon before you save a clip.
+FinishedLabel=Clipper is installed. Install the unsigned add-on from clipper.xpi in Firefox, or load the unpacked extension folder in Chrome or Edge. Start Clipper from the desktop icon before you save a clip.

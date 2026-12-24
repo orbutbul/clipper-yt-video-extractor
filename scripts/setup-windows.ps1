@@ -36,9 +36,9 @@ if ($Firefox) {
             & python $finder
         }
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Firefox was not found. Install the signed Clipper add-on after Firefox is installed."
+            Write-Warning "Firefox was not found. Install the Clipper add-on after Firefox is installed."
         } else {
-            Write-Output "Install the signed Clipper add-on in Firefox. A signed add-on stays installed after Firefox restarts."
+            Write-Output "Install the unsigned Clipper add-on in Firefox. Clipper does not write files into the Firefox install folder."
         }
     }
 }
@@ -65,7 +65,7 @@ if ($User) {
         if (-not (Test-Path $tool)) { throw "Clipper is missing $name." }
     }
     & (Join-Path $InstallDir "scripts\build-native-host.ps1")
-    if ($LASTEXITCODE -ne 0) { throw "Could not register the Firefox helper." }
+    if ($LASTEXITCODE -ne 0) { throw "Could not register the browser helper." }
     if ($python -eq "py") {
         & py -3 (Join-Path $InstallDir "scripts\pack-extension.py")
     } else {
