@@ -105,11 +105,11 @@ def host_launcher() -> Path:
             return ROOT / "clipper-host.exe"
         return ROOT / "clipper-host"
     if os.name == "nt":
-        exe = HOST_DIR / "clipper-host.exe"
+        exe = HOST_DIR / "windows" / "clipper-host.exe"
         if exe.is_file():
             return exe
         return HOST_DIR / "host.bat"
-    return HOST_DIR / "clipper-host"
+    return HOST_DIR / "macos" / "clipper-host"
 
 
 def ensure_host_launcher() -> Path:

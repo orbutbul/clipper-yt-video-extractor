@@ -8,7 +8,8 @@ internal static class Program
     private static int Main()
     {
         var folder = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
-        var host = Path.Combine(folder, "host.py");
+        var hostDir = Path.GetFullPath(Path.Combine(folder, ".."));
+        var host = Path.Combine(hostDir, "host.py");
         var localPython = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             @"Programs\Python\Python313");
@@ -21,7 +22,7 @@ internal static class Program
         {
             FileName = python,
             Arguments = "-u \"" + host + "\"",
-            WorkingDirectory = Path.GetFullPath(Path.Combine(folder, "..")),
+            WorkingDirectory = Path.GetFullPath(Path.Combine(hostDir, "..")),
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,

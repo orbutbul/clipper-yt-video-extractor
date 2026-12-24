@@ -9,6 +9,7 @@ __pycache__/
 Thumbs.db
 
 host/*.exe
+host/windows/*.exe
 hidden-bin/
 host/server.log
 host/jobs.log

@@ -51,10 +51,12 @@ HOST_FILES = [
     "host.py",
     "pick_folder.py",
     "open_console.py",
-    "host-launcher.cs",
-    "hidden-run.cs",
-    "clipper-host",
-    "clipper-host.exe",
+]
+HOST_LAUNCHERS = [
+    "windows/host-launcher.cs",
+    "windows/hidden-run.cs",
+    "windows/clipper-host.exe",
+    "macos/clipper-host",
 ]
 SCRIPT_FILES = [
     "find_browser.py",
@@ -130,6 +132,8 @@ def assemble_portable() -> Path:
     for name in COPY_TREES:
         copy_tree(ROOT / name, PORTABLE / name)
     for name in HOST_FILES:
+        copy_file(ROOT / "host" / name, PORTABLE / "host" / name)
+    for name in HOST_LAUNCHERS:
         copy_file(ROOT / "host" / name, PORTABLE / "host" / name)
     browser_setup.write_host_bat(host_directory=PORTABLE / "host")
     for name in SCRIPT_FILES:
@@ -244,6 +248,8 @@ def assemble_standalone() -> Path:
     for name in SIDECAR_TOOLS:
         copy_file(ROOT / "tools" / name, tools / name)
     for name in HOST_FILES:
+        copy_file(ROOT / "host" / name, STANDALONE / "host" / name)
+    for name in HOST_LAUNCHERS:
         if name.endswith(".exe"):
             continue
         copy_file(ROOT / "host" / name, STANDALONE / "host" / name)

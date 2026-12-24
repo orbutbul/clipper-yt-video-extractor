@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $hostDir = Join-Path $root "host"
+$windowsDir = Join-Path $hostDir "windows"
 $hidden = Join-Path $root "hidden-bin"
 $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $csc)) {
@@ -8,16 +9,16 @@ if (-not (Test-Path $csc)) {
 }
 
 New-Item -ItemType Directory -Path $hidden -Force | Out-Null
-$hostExe = Join-Path $hostDir "clipper-host.exe"
+$hostExe = Join-Path $windowsDir "clipper-host.exe"
 $hiddenFfmpeg = Join-Path $hidden "ffmpeg.exe"
-& $csc /nologo /target:winexe "/out:$hostExe" (Join-Path $hostDir "host-launcher.cs")
+& $csc /nologo /target:winexe "/out:$hostExe" (Join-Path $windowsDir "host-launcher.cs")
 if ($LASTEXITCODE -ne 0) { throw "clipper-host.exe failed to build." }
-& $csc /nologo /target:winexe "/out:$hiddenFfmpeg" (Join-Path $hostDir "hidden-run.cs")
+& $csc /nologo /target:winexe "/out:$hiddenFfmpeg" (Join-Path $windowsDir "hidden-run.cs")
 if ($LASTEXITCODE -ne 0) { throw "hidden ffmpeg launcher failed to build." }
 Remove-Item -Force (Join-Path $hidden "ffprobe.exe") -ErrorAction SilentlyContinue
 Remove-Item -Force (Join-Path $hidden "node.exe") -ErrorAction SilentlyContinue
 
-$exe = (Join-Path $hostDir "clipper-host.exe") -replace "\\", "\\"
+$exe = $hostExe -replace "\\", "\\"
 $manifest = @"
 {
   "name": "com.clipper.host",

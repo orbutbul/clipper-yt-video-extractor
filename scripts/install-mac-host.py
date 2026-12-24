@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HOST = ROOT / "host" / "clipper-host"
+HOST = ROOT / "host" / "macos" / "clipper-host"
 MANIFEST_DIR = Path.home() / "Library" / "Application Support" / "Mozilla" / "NativeMessagingHosts"
 MANIFEST = MANIFEST_DIR / "com.clipper.host.json"
 if str(ROOT / "scripts") not in sys.path:
