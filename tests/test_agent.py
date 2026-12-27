@@ -384,6 +384,23 @@ def test_health_rejects_a_website_origin(agent_api):
     assert body["ok"] is False
 
 
+def test_extension_origin_gets_cors_headers(agent_api):
+    _agent, base = agent_api
+    request = Request(
+        f"{base}/save",
+        method="OPTIONS",
+        headers={
+            "Origin": "chrome-extension://kgekmmpoccjojaimikdjbamifdgdjfph",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-clipper-token",
+        },
+    )
+    with urlopen(request, timeout=3) as response:
+        assert response.status == 204
+        assert response.headers["Access-Control-Allow-Origin"] == "chrome-extension://kgekmmpoccjojaimikdjbamifdgdjfph"
+        assert "X-Clipper-Token" in response.headers["Access-Control-Allow-Headers"]
+
+
 def test_window_accepts_the_local_cookie(agent_api):
     _agent, base = agent_api
     status, body = get(f"{base}/window", headers={"Cookie": f"clipper_token={TOKEN}"})

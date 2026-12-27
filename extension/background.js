@@ -17,12 +17,12 @@ async function loadAgentToken() {
 }
 
 async function agentRequest(path, payload, timeoutMs = 8000, retried = false) {
+  const headers = {};
+  if (payload) headers["Content-Type"] = "application/json";
+  if (path !== "/health") headers["X-Clipper-Token"] = await loadAgentToken();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const headers = {};
-    if (payload) headers["Content-Type"] = "application/json";
-    if (path !== "/health") headers["X-Clipper-Token"] = await loadAgentToken();
     const response = await fetch(AGENT + path, {
       method: payload ? "POST" : "GET",
       headers: Object.keys(headers).length ? headers : undefined,
@@ -282,7 +282,7 @@ async function saveClip(clip) {
       download_mode: clip.download_mode || "auto",
       parts: [{ name: clip.name, start: clip.start, end: clip.end }],
     },
-  }, 2000);
+  }, 15000);
   if (!payload?.id) throw new Error(payload?.error || "The clip didn't start.");
   await ext.storage.local.set({
     folder: clip.folder,

@@ -176,6 +176,15 @@ def test_pack_extension_writes_an_unsigned_xpi(tmp_path, monkeypatch):
     assert "theme.js" not in names
 
 
+def test_save_waits_for_the_token_before_the_timeout():
+    text = (ROOT / "extension" / "background.js").read_text(encoding="utf-8")
+    token_at = text.index('headers["X-Clipper-Token"] = await loadAgentToken()')
+    timer_at = text.index("setTimeout(() => controller.abort(), timeoutMs)")
+    assert token_at < timer_at
+    assert "}, 15000);" in text
+    assert "}, 2000);" not in text
+
+
 def test_extension_copy_is_not_firefox_only():
     blocked = ("about:debugging", "Firefox only", "Closing Firefox")
     for path in (ROOT / "extension").glob("*"):

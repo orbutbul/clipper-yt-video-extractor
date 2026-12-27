@@ -750,11 +750,20 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         return
 
+    def add_cors_headers(self) -> None:
+        origin = str(self.headers.get("Origin") or "").strip()
+        if origin and allowed_origin(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Clipper-Token")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Vary", "Origin")
+
     def send_json(self, code: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.add_cors_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -763,6 +772,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", UI_TYPES.get(path.suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(data)))
+        self.add_cors_headers()
         if path.suffix == ".html" and API_TOKEN:
             self.send_header(
                 "Set-Cookie",
@@ -833,6 +843,8 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(403, "Clipper refused that request.")
             return
         self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.add_cors_headers()
         self.end_headers()
 
     def do_GET(self) -> None:
