@@ -3,6 +3,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -23,13 +24,21 @@ def eval_js(expression: str):
     if node is None:
         pytest.skip("node is not on PATH")
     script = LOGIC.read_text(encoding="utf-8") + f"\nconsole.log(JSON.stringify({expression}))\n"
-    result = subprocess.run(
-        [node, "-e", script],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    # clip-logic.js is passed to Node as a file. node -e puts the whole script on
+    # the Windows command line, and that broke after the file grew past 8 KB.
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as handle:
+        handle.write(script)
+        script_path = handle.name
+    try:
+        result = subprocess.run(
+            [node, script_path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    finally:
+        Path(script_path).unlink(missing_ok=True)
     if result.returncode != 0:
         raise AssertionError(result.stderr or result.stdout)
     return json.loads(result.stdout.strip().splitlines()[-1])
