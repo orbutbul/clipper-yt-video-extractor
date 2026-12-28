@@ -19,3 +19,11 @@ def test_freeze_looks_in_the_host_folder_for_clipper_modules():
     assert str(ROOT / "host") in command
     for name in ("agent", "host", "pick_folder", "open_console", "server", "runtime"):
         assert name in command
+
+
+def test_standalone_start_tells_the_user_to_leave_clipper_open():
+    packager = load_packager()
+    assert "Leave the Clipper window open" in packager.STANDALONE_START
+    assert "LICENSE" in packager.PACKAGE_DOCS
+    assert "README.md" in packager.PACKAGE_DOCS
+

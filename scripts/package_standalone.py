@@ -9,6 +9,7 @@ instead of the frozen executable.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ SCRIPTS = Path(__file__).resolve().parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import browser_setup
+import write_checksums
 
 DIST = ROOT / "dist"
 PORTABLE = DIST / "Clipper"
@@ -39,6 +41,7 @@ COPY_FILES = [
     "pyproject.toml",
     "LICENSE",
     "README.md",
+    "CHANGELOG.md",
     "Open Clipper.bat",
     "clipper.ico",
 ]
@@ -67,7 +70,34 @@ SCRIPT_FILES = [
     "uninstall.py",
     "build-native-host.ps1",
     "setup-windows.ps1",
+    "pack-extension.py",
 ]
+PACKAGE_DOCS = ("LICENSE", "README.md", "CHANGELOG.md")
+STANDALONE_START = """Clipper standalone package
+
+This folder does not need Python, the source checkout, or tools from PATH.
+
+1. Keep this whole folder together.
+2. Run Start Clipper.bat or Clipper.exe.
+3. Open the gear, click the browser you want, then load the extension folder from this package.
+4. Chrome or Edge: turn on Developer mode, choose Load unpacked, and pick the extension folder.
+5. Firefox ESR, Developer Edition, or Nightly: install clipper.xpi after setting xpinstall.signatures.required to false.
+6. Leave the Clipper window open while you save.
+
+If the popup says Clipper is not running, start Clipper.exe and leave the window open.
+If a save fails, read the log in the Clipper window. README.md has the longer install notes.
+"""
+PORTABLE_START = """Clipper portable package
+
+1. Install Python 3.11+ if this package is not frozen yet.
+2. Run Open Clipper.bat on Windows, or python3 clipper.py.
+3. Open Clipper settings, click the browser you want, then load the extension folder.
+4. Chrome or Edge: turn on Developer mode, choose Load unpacked, and pick the extension folder.
+5. Firefox ESR, Developer Edition, or Nightly: install clipper.xpi after setting xpinstall.signatures.required to false.
+6. Leave the Clipper window open while you save.
+
+If the popup says Clipper is not running, start Clipper and leave the window open.
+"""
 SIDECAR_TOOLS = ("yt-dlp.exe", "ffmpeg.exe", "qjs.exe")
 
 
@@ -102,6 +132,26 @@ def copy_file(source: Path, dest: Path) -> None:
 def copy_tree(source: Path, dest: Path) -> None:
     if source.is_dir():
         shutil.copytree(source, dest, dirs_exist_ok=True)
+
+
+def copy_package_docs(dest: Path) -> None:
+    for name in PACKAGE_DOCS:
+        copy_file(ROOT / name, dest / name)
+
+
+def pack_addon() -> Path:
+    spec = importlib.util.spec_from_file_location(
+        "clipper_pack_extension",
+        SCRIPTS / "pack-extension.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module.pack()
+
+
+def copy_packed_addon(dest: Path) -> None:
+    copy_file(pack_addon(), dest / "clipper.xpi")
 
 
 def require_tools() -> None:
@@ -142,20 +192,9 @@ def assemble_portable() -> Path:
     clips = PORTABLE / "clips"
     clips.mkdir(exist_ok=True)
     (clips / ".gitkeep").write_text("", encoding="utf-8")
-    (PORTABLE / "START.txt").write_text(
-        "\n".join(
-            [
-                "Clipper portable package",
-                "",
-                "1. Install Python 3.11+ if this package is not frozen yet.",
-                "2. Run Open Clipper.bat on Windows, or python3 host/agent.py.",
-                "3. Open Clipper settings, click the browser you want, then load the extension folder.",
-                "4. Firefox needs a signed add-on to stay installed. Chrome, Edge, and Brave can load the unpacked extension folder.",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
+    copy_package_docs(PORTABLE)
+    copy_packed_addon(PORTABLE)
+    (PORTABLE / "START.txt").write_text(PORTABLE_START, encoding="utf-8")
     return PORTABLE
 
 
@@ -260,7 +299,9 @@ def assemble_standalone() -> Path:
     copy_file(ROOT / "server.py", STANDALONE / "server.py")
     copy_file(ROOT / "clipper_paths.py", STANDALONE / "clipper_paths.py")
     copy_file(ROOT / "clipper.ico", STANDALONE / "clipper.ico")
+    copy_package_docs(STANDALONE)
     copy_tree(ROOT / "extension", STANDALONE / "extension")
+    copy_packed_addon(STANDALONE)
     copy_tree(ROOT / "ui" / "dist", STANDALONE / "ui" / "dist")
     tools = STANDALONE / "tools"
     tools.mkdir(exist_ok=True)
@@ -293,23 +334,7 @@ def assemble_standalone() -> Path:
         ),
         encoding="utf-8",
     )
-    (STANDALONE / "START.txt").write_text(
-        "\n".join(
-            [
-                "Clipper standalone package",
-                "",
-                "This folder does not need Python, the source checkout, or tools from PATH.",
-                "",
-                "1. Keep this whole folder together.",
-                "2. Run Start Clipper.bat or Clipper.exe.",
-                "3. Open the gear, click the browser you want, then load the extension folder from this package.",
-                "4. Firefox needs a signed add-on to stay installed. Chrome, Edge, and Brave can load the unpacked extension folder.",
-                "5. Leave the Clipper window open while you save.",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
+    (STANDALONE / "START.txt").write_text(STANDALONE_START, encoding="utf-8")
     return STANDALONE
 
 
@@ -332,13 +357,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.portable_only:
         folder = assemble_portable()
         archive = write_zip(folder, PORTABLE_ZIP)
+        checksums = write_checksums.write_checksums()
         print(f"Wrote {folder}")
         print(f"Wrote {archive}")
+        print(f"Wrote {checksums}")
         return 0
     folder = assemble_standalone()
     archive = write_zip(folder, STANDALONE_ZIP)
+    checksums = write_checksums.write_checksums()
     print(f"Wrote {folder}")
     print(f"Wrote {archive}")
+    print(f"Wrote {checksums}")
     return 0
 
 

@@ -30,6 +30,7 @@ Source: "..\requirements.txt"; DestDir: "{app}"
 Source: "..\pyproject.toml"; DestDir: "{app}"
 Source: "..\LICENSE"; DestDir: "{app}"
 Source: "..\README.md"; DestDir: "{app}"
+Source: "..\CHANGELOG.md"; DestDir: "{app}"
 Source: "..\Open Clipper.bat"; DestDir: "{app}"
 Source: "..\clipper.ico"; DestDir: "{app}"
 Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: recursesubdirs ignoreversion
