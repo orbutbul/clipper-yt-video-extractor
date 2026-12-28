@@ -5,12 +5,15 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+import runtime
+
+ROOT = runtime.install_root()
 HOST = ROOT / "host"
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(HOST) not in sys.path:
-    sys.path.insert(0, str(HOST))
+SCRIPTS = ROOT / "scripts"
+for folder in (SCRIPTS, HOST, ROOT):
+    path = str(folder)
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
 
 def run_window() -> None:
