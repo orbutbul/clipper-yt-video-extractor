@@ -1,0 +1,72 @@
+name: Bug report
+description: Report a Clipper save, install, or window problem
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Clipper runs on this computer, so the operating system, browser, and install path matter.
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser
+      options:
+        - Firefox
+        - Chrome
+        - Edge
+        - Brave
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install path
+      options:
+        - Source checkout
+        - Windows standalone zip
+        - ClipperSetup.exe
+        - Mac frozen folder
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Clipper version
+      placeholder: "1.8.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Include the YouTube link if the save failed, and paste the Clipper window log.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start Clipper
+        2. Open a YouTube video
+        3. Press I, then O
+        4. Save
+    validations:
+      required: true
