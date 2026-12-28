@@ -7,15 +7,22 @@ on:
 
 jobs:
   check:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Install Python deps
         run: python -m pip install -r requirements.txt pytest
       - name: Compile
         run: python -m py_compile clipper.py runtime.py clipper_paths.py server.py host/host.py host/agent.py scripts/uninstall.py scripts/install.py scripts/tool_snapshot.py scripts/find_browser.py scripts/browser_setup.py scripts/package_standalone.py scripts/pack-extension.py
       - name: Tests
-        run: python -m pytest -q -m "not live"
+        run: python -m pytest -q -m "not live" --tb=short
